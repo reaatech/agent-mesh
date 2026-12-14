@@ -39,7 +39,7 @@
     "directory": "packages/confidence"
   },
   "devDependencies": {
-    "tsup": "^8.4.0",
+    "tsup": "^9.0.0",
     "@types/node": "^26.1.0"
   },
   "author": "Rick Somers <rick@reaatech.com> (https://reaatech.com)",

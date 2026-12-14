@@ -36,7 +36,7 @@
   "devDependencies": {
     "@types/node": "^26.1.0",
     "ioredis": "^5.4.1",
-    "tsup": "^8.4.0"
+    "tsup": "^9.0.0"
   },
   "repository": {
     "type": "git",
