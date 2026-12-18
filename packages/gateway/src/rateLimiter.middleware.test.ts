@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import {
   clearRateLimitBuckets,
+  getBucketKeys,
   getBucketState,
   rateLimiterMiddleware,
 } from './rateLimiter.middleware.js';
@@ -56,9 +56,8 @@ describe('rate limiter client identity', () => {
     expect(getBucketState('ip:198.51.100.99')).toBeUndefined();
   });
 
-  it('uses a SHA-256 digest instead of a raw API key', () => {
+  it('uses a keyed HMAC instead of a raw API key', () => {
     const apiKey = 'secret-api-key';
-    const digest = createHash('sha256').update(apiKey).digest('hex');
 
     rateLimiterMiddleware(
       requestForClient({ ip: '203.0.113.10', apiKey }),
@@ -66,7 +65,10 @@ describe('rate limiter client identity', () => {
       vi.fn(),
     );
 
-    expect(getBucketState(`key:${digest}`)).toBeDefined();
+    const keys = getBucketKeys();
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(/^key:[a-f0-9]{64}$/);
+    expect(keys[0]).not.toContain(apiKey);
     expect(getBucketState(`key:${apiKey}`)).toBeUndefined();
   });
 

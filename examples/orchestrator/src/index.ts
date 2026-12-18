@@ -30,6 +30,7 @@ import {
   stopCircuitBreakerPersistence,
 } from '@reaatech/agent-mesh-utils';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 
 function assertSecureListener(): void {
   assertListenerSecurity({
@@ -51,6 +52,24 @@ export function createApp(): express.Express {
   app.use(express.json({ limit: MAX_REQUEST_BODY_SIZE }));
   app.use(express.urlencoded({ extended: true, limit: MAX_REQUEST_BODY_SIZE }));
   app.use(rateLimiterMiddleware);
+  app.use(
+    '/mcp',
+    rateLimit({
+      windowMs: env.RATE_LIMIT_WINDOW_MS,
+      limit: env.RATE_LIMIT_MAX_REQUESTS,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+    }),
+  );
+  app.use(
+    '/v1/request',
+    rateLimit({
+      windowMs: env.RATE_LIMIT_WINDOW_MS,
+      limit: env.RATE_LIMIT_MAX_REQUESTS,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+    }),
+  );
   app.use(mcpMiddleware);
 
   app.get('/health', healthCheck);

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { env } from '@reaatech/agent-mesh';
 import type { NextFunction, Request, Response } from 'express';
 
@@ -8,6 +8,7 @@ interface TokenBucket {
 }
 
 const buckets = new Map<string, TokenBucket>();
+const KEY_FINGERPRINT_SECRET = randomBytes(32);
 const MAX_BUCKETS = 10000;
 
 function evictStaleBuckets(): void {
@@ -83,7 +84,7 @@ function getClientId(req: Request): string {
         ? headerApiKey
         : undefined;
   if (apiKey?.trim()) {
-    const digest = createHash('sha256').update(apiKey.trim()).digest('hex');
+    const digest = createHmac('sha256', KEY_FINGERPRINT_SECRET).update(apiKey.trim()).digest('hex');
     return `key:${digest}`;
   }
 
@@ -174,4 +175,8 @@ export function clearRateLimitBuckets(): void {
 
 export function getBucketState(clientId: string): TokenBucket | undefined {
   return buckets.get(clientId);
+}
+
+export function getBucketKeys(): string[] {
+  return Array.from(buckets.keys());
 }

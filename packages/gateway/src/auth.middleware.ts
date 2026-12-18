@@ -20,6 +20,7 @@ interface CachedKeyValidation {
   timestamp: number;
 }
 
+const KEY_FINGERPRINT_SECRET = crypto.randomBytes(32);
 const keyCache = new Map<string, CachedKeyValidation>();
 const MAX_KEY_CACHE_SIZE = 10000;
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -124,11 +125,11 @@ function parseIdentities(defaultApiKey: string | null): ApiKeyIdentity[] {
 }
 
 function keyFingerprint(key: string): string {
-  return crypto.createHash('sha256').update(key).digest('base64url');
+  return keyDigest(key).toString('base64url');
 }
 
 function keyDigest(key: string): Buffer {
-  return crypto.createHash('sha256').update(key).digest();
+  return crypto.createHmac('sha256', KEY_FINGERPRINT_SECRET).update(key).digest();
 }
 
 function keysEqual(left: string, right: string): boolean {
