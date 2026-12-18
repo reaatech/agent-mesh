@@ -42,7 +42,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           publish-script: pnpm release
-          version-script: pnpm version-packages && pnpm format
+          version-script: pnpm version-packages:ci
           commit-message: "chore(release): version packages"
           pr-title: "chore(release): version packages"
         env:
