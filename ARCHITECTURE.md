@@ -554,7 +554,10 @@ Agent endpoint URLs are validated to reject:
 - Loopback (127.0.0.0/8)
 
 This validation runs regardless of environment (dev or prod) to catch
-misconfigurations early.
+misconfigurations early. Before each new pooled remote connection, every DNS answer is validated and
+one public address is selected. The connection's socket lookup returns only that validated address,
+while the original URL authority and TLS SNI remain intact. Redirects are rejected, and fresh
+connections repeat DNS validation.
 
 ---
 

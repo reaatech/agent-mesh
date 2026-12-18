@@ -27,22 +27,25 @@
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit"
   },
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@reaatech/agent-mesh": "workspace:*",
     "@reaatech/agent-mesh-observability": "workspace:*",
     "@reaatech/agent-mesh-registry": "workspace:*",
     "@reaatech/agent-mesh-utils": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.0.0",
-    "node-fetch": "^3.3.2"
+    "undici": "8.14.1"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/reaatech/agent-mesh.git",
+    "url": "git+https://github.com/reaatech/agent-mesh.git",
     "directory": "packages/router"
   },
   "devDependencies": {
-    "tsup": "^8.4.0",
-    "@types/node": "^26.1.0"
+    "@types/node": "^26.6.12",
+    "tsup": "^9.0.0"
   },
   "author": "Rick Somers <rick@reaatech.com> (https://reaatech.com)",
   "homepage": "https://github.com/reaatech/agent-mesh/tree/main/packages/router#readme",

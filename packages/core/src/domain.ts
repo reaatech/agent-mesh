@@ -1,28 +1,174 @@
+import type { LookupAddress } from 'node:dns';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { z } from 'zod';
-import { PRIVATE_IP_RANGES } from './constants.js';
 
-function isSsrfSafeUrl(url: string): boolean {
+const BLOCKED_IPV4_RANGES = [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
+  ['224.0.0.0', 4],
+  ['240.0.0.0', 4],
+] as const;
+
+const BLOCKED_IPV6_RANGES = [
+  ['::', 96],
+  ['64:ff9b::', 96],
+  ['64:ff9b:1::', 48],
+  ['100::', 64],
+  ['2001::', 23],
+  ['2001:db8::', 32],
+  ['2002::', 16],
+  ['3fff::', 20],
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['ff00::', 8],
+] as const;
+
+function ipv4ToNumber(address: string): number {
+  return address.split('.').reduce((value, octet) => (value << 8) | Number(octet), 0) >>> 0;
+}
+
+function ipv6ToBigInt(address: string): bigint {
+  let normalized = address.toLowerCase().split('%')[0] ?? address;
+  const ipv4Start = normalized.lastIndexOf(':');
+  if (normalized.includes('.')) {
+    const ipv4 = ipv4ToNumber(normalized.slice(ipv4Start + 1));
+    normalized = `${normalized.slice(0, ipv4Start + 1)}${(ipv4 >>> 16).toString(16)}:${(
+      ipv4 & 0xffff
+    ).toString(16)}`;
+  }
+
+  const [head = '', tail = ''] = normalized.split('::');
+  const headParts = head ? head.split(':') : [];
+  const tailParts = tail ? tail.split(':') : [];
+  const missing = 8 - headParts.length - tailParts.length;
+  const parts = [...headParts, ...Array.from({ length: missing }, () => '0'), ...tailParts];
+
+  return parts.reduce((value, part) => (value << 16n) | BigInt(`0x${part || '0'}`), 0n);
+}
+
+function isInIpv4Range(value: number, network: string, prefix: number): boolean {
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  return (value & mask) === (ipv4ToNumber(network) & mask);
+}
+
+function isUnsafeIpv4Number(value: number): boolean {
+  return BLOCKED_IPV4_RANGES.some(([network, prefix]) => isInIpv4Range(value, network, prefix));
+}
+
+function isInIpv6Range(value: bigint, network: string, prefix: number): boolean {
+  const remainingBits = BigInt(128 - prefix);
+  const mask = ((1n << 128n) - 1n) ^ ((1n << remainingBits) - 1n);
+  return (value & mask) === (ipv6ToBigInt(network) & mask);
+}
+
+function isUnsafeIp(address: string): boolean {
+  const family = isIP(address);
+  if (family === 4) {
+    return isUnsafeIpv4Number(ipv4ToNumber(address));
+  }
+  if (family !== 6) {
+    return true;
+  }
+
+  const value = ipv6ToBigInt(address);
+  if (isInIpv6Range(value, '::ffff:0:0', 96)) {
+    return isUnsafeIpv4Number(Number(value & 0xffffffffn));
+  }
+
+  return BLOCKED_IPV6_RANGES.some(([network, prefix]) => isInIpv6Range(value, network, prefix));
+}
+
+function endpointHostname(url: URL): string {
+  return url.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
+}
+
+function isSsrfSafeUrl(value: string): boolean {
   try {
-    const parsed = new URL(url);
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return false;
     }
-    const hostname = parsed.hostname.toLowerCase();
-    for (const pattern of PRIVATE_IP_RANGES) {
-      if (pattern.test(hostname)) {
-        return false;
-      }
+
+    const hostname = endpointHostname(parsed);
+    if (!hostname || hostname === 'localhost' || hostname.endsWith('.localhost')) {
+      return false;
     }
-    return true;
+
+    return isIP(hostname) === 0 || !isUnsafeIp(hostname);
   } catch {
     return false;
   }
 }
 
-const ssrfSafeUrl = z.string().refine((url) => isSsrfSafeUrl(url), {
-  message:
-    'Endpoint URL is not allowed: localhost and private IP ranges are rejected for SSRF protection.',
-});
+export type SafeEndpointResolution = {
+  url: URL;
+  hostname: string;
+  address: string;
+  family: 4 | 6;
+};
+
+export async function resolveSafeEndpoint(endpoint: string | URL): Promise<SafeEndpointResolution> {
+  const parsed = endpoint instanceof URL ? new URL(endpoint.href) : new URL(endpoint);
+  if (!isSsrfSafeUrl(parsed.href)) {
+    throw new Error(`Endpoint URL is not allowed: unsafe protocol, hostname, or IP address`);
+  }
+
+  const hostname = endpointHostname(parsed);
+  const literalFamily = isIP(hostname);
+  if (literalFamily === 4 || literalFamily === 6) {
+    return { url: parsed, hostname, address: hostname, family: literalFamily };
+  }
+
+  let addresses: LookupAddress[];
+  try {
+    addresses = await lookup(hostname, { all: true, verbatim: true });
+  } catch (error) {
+    throw new Error(`Endpoint URL is not allowed: DNS resolution failed for ${hostname}`, {
+      cause: error,
+    });
+  }
+
+  if (!Array.isArray(addresses)) {
+    throw new Error(`Endpoint URL is not allowed: DNS returned no addresses for ${hostname}`);
+  }
+
+  for (const { address } of addresses) {
+    if (isUnsafeIp(address)) {
+      throw new Error(
+        `Endpoint URL is not allowed: ${hostname} resolves to a private or unsafe IP`,
+      );
+    }
+  }
+
+  const selected = addresses[0];
+  if (!selected) {
+    throw new Error(`Endpoint URL is not allowed: DNS returned no addresses for ${hostname}`);
+  }
+  const family = isIP(selected.address);
+  if (family !== 4 && family !== 6) {
+    throw new Error(`Endpoint URL is not allowed: DNS returned an invalid address for ${hostname}`);
+  }
+
+  return { url: parsed, hostname, address: selected.address, family };
+}
+
+export async function assertSafeEndpoint(endpoint: string | URL): Promise<void> {
+  await resolveSafeEndpoint(endpoint);
+}
 
 export const IncomingRequestSchema = z.object({
   input: z.string().min(1, 'input is required').max(10000, 'input too long'),
@@ -75,9 +221,7 @@ export const AgentConfigSchema = z
       .string()
       .min(1, 'description is required')
       .max(5000, 'description too long (max 5000 chars)'),
-    // Required for `type: 'mcp'` (remote agent); omitted for `type: 'inprocess'`
-    // (a locally-registered handler). Enforced by the refine below.
-    endpoint: ssrfSafeUrl.optional(),
+    endpoint: z.string().url().optional(),
     type: z.enum(['mcp', 'inprocess']).default('mcp'),
     is_default: z.boolean().default(false),
     confidence_threshold: z.number().min(0).max(1).default(0),
@@ -88,9 +232,24 @@ export const AgentConfigSchema = z
       .min(1, 'at least one example is required')
       .max(20, 'maximum 20 examples allowed'),
   })
-  .refine((cfg) => cfg.type !== 'mcp' || Boolean(cfg.endpoint), {
-    message: 'endpoint is required for mcp agents',
-    path: ['endpoint'],
+  .superRefine((config, context) => {
+    if (config.type !== 'mcp') {
+      return;
+    }
+    if (!config.endpoint) {
+      context.addIssue({
+        code: 'custom',
+        path: ['endpoint'],
+        message: 'endpoint is required for mcp agents',
+      });
+    } else if (!isSsrfSafeUrl(config.endpoint)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['endpoint'],
+        message:
+          'Endpoint URL is not allowed: local, private, and otherwise unsafe destinations are rejected for SSRF protection.',
+      });
+    }
   });
 
 export type AgentConfig = z.infer<typeof AgentConfigSchema>;

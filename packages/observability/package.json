@@ -27,28 +27,30 @@
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit"
   },
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "dependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-metrics-otlp-grpc": "^0.303.0",
+    "@opentelemetry/exporter-trace-otlp-grpc": "^0.303.0",
+    "@opentelemetry/instrumentation-express": "^0.75.0",
+    "@opentelemetry/instrumentation-http": "^0.303.0",
+    "@opentelemetry/resources": "^3.2.0",
+    "@opentelemetry/sdk-metrics": "^3.2.0",
+    "@opentelemetry/sdk-node": "^0.303.0",
+    "@opentelemetry/semantic-conventions": "^1.45.0",
     "@reaatech/agent-mesh": "workspace:*",
-    "@opentelemetry/api": "^1.9.0",
-    "@opentelemetry/exporter-metrics-otlp-grpc": "^0.217.0",
-    "@opentelemetry/exporter-trace-otlp-grpc": "^0.217.0",
-    "@opentelemetry/instrumentation-express": "^0.66.0",
-    "@opentelemetry/instrumentation-http": "^0.217.0",
-    "@opentelemetry/resources": "^2.7.1",
-    "@opentelemetry/sdk-metrics": "^2.7.1",
-    "@opentelemetry/sdk-node": "^0.217.0",
-    "@opentelemetry/sdk-trace-node": "^2.7.1",
-    "@opentelemetry/semantic-conventions": "^1.41.1",
     "winston": "^3.11.0"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/reaatech/agent-mesh.git",
+    "url": "git+https://github.com/reaatech/agent-mesh.git",
     "directory": "packages/observability"
   },
   "devDependencies": {
-    "tsup": "^8.4.0",
-    "@types/node": "^26.1.0"
+    "@types/node": "^26.6.12",
+    "tsup": "^9.0.0"
   },
   "author": "Rick Somers <rick@reaatech.com> (https://reaatech.com)",
   "homepage": "https://github.com/reaatech/agent-mesh/tree/main/packages/observability#readme",

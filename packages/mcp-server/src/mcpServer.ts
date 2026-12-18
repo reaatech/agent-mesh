@@ -1,4 +1,9 @@
-import { handleInternalRequest } from '@reaatech/agent-mesh-gateway';
+import {
+  type AuthContext,
+  authMiddleware,
+  getAuthContext,
+  handleInternalRequest,
+} from '@reaatech/agent-mesh-gateway';
 import { logger } from '@reaatech/agent-mesh-observability';
 import { registryState } from '@reaatech/agent-mesh-registry';
 import { getSessionById } from '@reaatech/agent-mesh-session';
@@ -30,7 +35,10 @@ function toToolContent(payload: unknown): Array<{ type: 'text'; text: string }> 
   ];
 }
 
-async function processMcpMethod(message: McpMessage): Promise<McpResponse> {
+async function processMcpMethod(
+  message: McpMessage,
+  authContext: AuthContext,
+): Promise<McpResponse> {
   const { id, method, params } = message;
 
   if (method === 'tools/list') {
@@ -51,6 +59,7 @@ async function processMcpMethod(message: McpMessage): Promise<McpResponse> {
                 display_name: { type: 'string' },
                 session_id: { type: 'string' },
                 locale: { type: 'string' },
+                metadata: { type: 'object' },
               },
               required: ['input'],
             },
@@ -93,14 +102,18 @@ async function processMcpMethod(message: McpMessage): Promise<McpResponse> {
 
   switch (name) {
     case 'handle_message': {
-      const result = await handleInternalRequest({
-        input: args.raw_input ?? args.input,
-        session_id: args.session_id,
-        employee_id: args.employee_id,
-        display_name: args.display_name,
-        locale: args.detected_language ?? args.locale,
-        user_id: args.user_id ?? args.employee_id,
-      });
+      const result = await handleInternalRequest(
+        {
+          input: args.raw_input ?? args.input,
+          session_id: args.session_id,
+          employee_id: args.employee_id,
+          display_name: args.display_name,
+          locale: args.detected_language ?? args.locale,
+          user_id: args.user_id ?? args.employee_id,
+          metadata: args.metadata,
+        },
+        authContext,
+      );
 
       return {
         jsonrpc: '2.0',
@@ -114,7 +127,7 @@ async function processMcpMethod(message: McpMessage): Promise<McpResponse> {
 
     case 'get_session_status': {
       const sessionId = String(args.session_id ?? '');
-      const session = sessionId ? await getSessionById(sessionId) : null;
+      const session = sessionId ? await getSessionById(sessionId, authContext) : null;
 
       return {
         jsonrpc: '2.0',
@@ -155,6 +168,16 @@ async function processMcpMethod(message: McpMessage): Promise<McpResponse> {
 }
 
 export async function handleMcpRequest(req: Request, res: Response): Promise<void> {
+  const authContext = getAuthContext(req);
+  if (!authContext) {
+    res.status(401).json({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32001, message: 'Authentication required' },
+    });
+    return;
+  }
+
   const message = req.body as McpMessage;
 
   if (!message || typeof message.method !== 'string') {
@@ -167,7 +190,7 @@ export async function handleMcpRequest(req: Request, res: Response): Promise<voi
   }
 
   try {
-    res.json(await processMcpMethod(message));
+    res.json(await processMcpMethod(message, authContext));
   } catch (error) {
     logger.error(`MCP request failed: ${String(error)}`);
     res.status(500).json({
@@ -180,9 +203,14 @@ export async function handleMcpRequest(req: Request, res: Response): Promise<voi
 
 export function mcpMiddleware(req: Request, res: Response, next: NextFunction): void {
   if (req.path === '/mcp' && req.method === 'POST') {
-    handleMcpRequest(req, res).catch((error) => {
-      logger.error(`MCP middleware error: ${String(error)}`);
-      res.status(500).json({ error: 'Internal server error' });
+    authMiddleware(req, res, () => {
+      handleMcpRequest(req, res).catch((error) => {
+        logger.error(`MCP middleware error: ${String(error)}`);
+        res.status(500).json({ error: 'Internal server error' });
+      });
+    }).catch((error) => {
+      logger.error(`MCP authentication error: ${String(error)}`);
+      res.status(503).json({ error: 'Authentication unavailable' });
     });
     return;
   }

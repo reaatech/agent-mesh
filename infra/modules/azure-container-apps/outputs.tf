@@ -10,7 +10,7 @@ output "container_app_name" {
 
 output "container_app_environment_id" {
   description = "ID of the Container Apps Environment"
-  value       = azurerm_container_apps_environment.main.id
+  value       = azurerm_container_app_environment.main.id
 }
 
 output "container_registry_login_server" {

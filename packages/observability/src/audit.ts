@@ -1,4 +1,4 @@
-import { logger } from './logger.js';
+import { logger, redactSensitiveData } from './logger.js';
 
 export const AUDIT_EVENTS = {
   AUTH_REQUEST: 'auth.request',
@@ -79,7 +79,7 @@ export function logAuditEvent(event: AuditEvent): void {
     auditEntry.details = event.details;
   }
 
-  logger.info(`Audit: ${event.event_type}`, auditEntry);
+  logger.info(`Audit: ${event.event_type}`, redactSensitiveData(auditEntry));
 }
 
 export function logAuthRequest(

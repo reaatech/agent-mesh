@@ -25,7 +25,7 @@ and SREs deploying agent infrastructure at scale.
 
 ## Monorepo Structure
 
-agent-mesh is organized as a pnpm monorepo with 10 packages published under the
+agent-mesh is organized as a pnpm monorepo with 12 packages published under the
 `@reaatech` scope, plus a reference deployment example.
 
 | Package | npm Name | Purpose |
@@ -40,6 +40,8 @@ agent-mesh is organized as a pnpm monorepo with 10 packages published under the
 | `packages/mcp-server` | [`@reaatech/agent-mesh-mcp-server`](https://www.npmjs.com/package/@reaatech/agent-mesh-mcp-server) | MCP server exposing orchestrator |
 | `packages/utils` | [`@reaatech/agent-mesh-utils`](https://www.npmjs.com/package/@reaatech/agent-mesh-utils) | Circuit breaker with Firestore persistence |
 | `packages/observability` | [`@reaatech/agent-mesh-observability`](https://www.npmjs.com/package/@reaatech/agent-mesh-observability) | Logging, metrics, tracing, audit |
+| `packages/postgres` | [`@reaatech/agent-mesh-postgres`](https://www.npmjs.com/package/@reaatech/agent-mesh-postgres) | Postgres session and breaker stores |
+| `packages/redis` | [`@reaatech/agent-mesh-redis`](https://www.npmjs.com/package/@reaatech/agent-mesh-redis) | Redis session and breaker stores |
 
 **Toolchain:** pnpm workspaces + Turbo + Changesets + tsup + Biome + Vitest.
 
@@ -151,8 +153,10 @@ examples:
 
 3. **Unique agent IDs** — duplicate IDs cause reload abort.
 
-4. **Valid endpoint URLs** — localhost and private IP ranges (10.x, 172.16.x,
-   192.168.x) are rejected to prevent SSRF vulnerabilities.
+4. **Valid endpoint URLs** — unsafe literals and hostnames are rejected during schema validation.
+   Each new pooled remote connection validates every DNS answer and uses a connector pinned to one
+   validated public address; loopback, private, link-local, multicast, and unspecified IPv4/IPv6
+   addresses are rejected. Original URL authority and TLS SNI are preserved, and redirects are rejected.
 
 5. **File size limits** — YAML files exceeding 1MB are skipped.
 
@@ -184,6 +188,14 @@ examples:
 
 Agents must implement the MCP (Model Context Protocol) server interface. The
 orchestrator communicates with agents via `StreamableHTTP` transport.
+
+### Cancellation and Tenant Scope
+
+`dispatchToAgent(agent, input, signal?)` accepts an optional `AbortSignal`. Cancellation stops pool
+waits and in-flight MCP calls without retrying or recording a provider failure. In-process handlers
+receive the same signal as their optional third argument. Callers can provide `tenantId` directly;
+authenticated HTTP hosts must set it from the authenticated context instead of trusting client
+metadata. Legacy callers without a tenant retain agent-only breaker behavior.
 
 ### Request Format
 
@@ -378,8 +390,8 @@ This allows users to confirm their intent before being routed to specialized age
 
 ## Circuit Breaker Integration
 
-The orchestrator implements per-agent circuit breakers to prevent cascading failures.
-Your agent's health directly affects whether it receives traffic.
+The orchestrator implements tenant-scoped, per-agent circuit breakers to prevent cascading failures.
+A failure in one tenant does not open the breaker for another tenant.
 
 ### Circuit States
 
@@ -410,7 +422,7 @@ The orchestrator's circuit breaker is configured via environment variables:
 
 ### State Persistence
 
-Circuit breaker state is persisted to Firestore and survives Cloud Run restarts.
+Circuit breaker state can use Firestore, Postgres, or Redis and survives process restarts.
 This means if your agent is unhealthy, it won't immediately receive traffic when
 the orchestrator restarts — it must prove it has recovered first.
 
@@ -428,15 +440,17 @@ createSession  →  status: 'active',  ttl: now + 30m
 appendTurn     →  arrayUnion (transaction),  ttl refreshed
 updateWorkflow →  workflow_state replaced
 closeSession   →  status: COMPLETED | ABANDONED | ERROR
-                  ttl field deleted (Firestore TTL policy GCs document)
+                  ttl set to the configured interval after closure
 resumeSession  →  new session_id, prior turn_history carried forward
 ```
 
 ### Session Bypass
 
-If a user has an active session (`status == 'active'` AND `ttl > now()`), the
-orchestrator **skips classification** and routes directly to the session's agent.
-This is a hard requirement — mid-turn messages are never re-classified.
+If a user has an active session (`status == 'active'` AND `ttl > now()`) in the authenticated
+principal's tenant scope, the orchestrator **skips classification** and routes directly to the
+session's agent. This is a hard requirement — mid-turn messages are never re-classified. A supplied
+session ID must resolve to an active session in that same scope; it is never replaced by a global
+user lookup.
 
 ### Turn History
 
@@ -488,14 +502,19 @@ The orchestrator also sanitizes string inputs for prompt-injection patterns.
 
 ### Authentication
 
-The orchestrator validates API keys on all inbound requests. Your agent should
-trust that authentication has already been performed — don't re-validate unless
-you have specific agent-level permissions.
+The orchestrator validates API keys on every MCP and orchestration request. Authentication maps
+credentials to nonsecret principal and tenant IDs, which scope sessions and circuit breakers.
+Your agent should trust that authentication has already been performed — don't re-validate unless
+you have specific agent-level permissions. Client metadata remains payload and is never used as the
+authenticated tenant boundary.
 
 ### SSRF Protection
 
-Agent endpoint URLs are validated to reject localhost and private IP ranges.
-This prevents malicious agent registrations from accessing internal services.
+Agent endpoint URLs are validated before dispatch using literal/hostname checks and DNS resolution.
+Every DNS answer must be public. Each new pooled connection selects one validated address and its
+connector returns only that address to the socket layer while preserving the original URL Host
+authority and TLS SNI. Fresh connections repeat validation, redirects are rejected, and dispatcher
+cleanup follows the pooled connection lifecycle. In-process agents do not perform network dispatch.
 
 ---
 
@@ -617,6 +636,11 @@ describe('Multi-agent routing', () => {
 | Variable | Required | Default | Purpose |
 |----------|----------|---------|---------|
 | `PORT` | no | `8080` | HTTP listen port |
+| `HOST` | no | `127.0.0.1` | Listen address; non-loopback requires explicit opt-in |
+| `ALLOW_REMOTE_ACCESS` | no | `false` | Allow non-loopback binding |
+| `ALLOWED_HOSTS` | conditional | loopback aliases | Comma-separated exact Host allowlist; required for wildcard remote binding |
+| `ALLOWED_ORIGINS` | no | — | Comma-separated exact browser Origin allowlist |
+| `PUBLIC_BASE_URL` | no | — | Canonical public URL used for safe HTTPS redirects |
 | `NODE_ENV` | no | `development` | Environment name (development/production/test) |
 | `GOOGLE_CLOUD_PROJECT` | yes | — | GCP project ID |
 | `GOOGLE_CLOUD_REGION` | no | `us-central1` | GCP region |
@@ -625,6 +649,7 @@ describe('Multi-agent routing', () => {
 | `VERTEX_AI_MODEL` | no | `gemini-2.0-flash` | Classification model |
 | `API_KEY` | yes | — | API key for authentication |
 | `API_KEY_SECRET_NAME` | no | — | Secret Manager secret name for API key |
+| `API_KEY_IDENTITIES_JSON` | no | — | JSON array of additional `{apiKey, principalId, tenantId}` identities |
 | `SLACK_BOT_TOKEN` | no | — | Slack bot token for profile resolution |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | no | — | OTel collector endpoint |
 | `LOG_LEVEL` | no | `info` | Log level (debug/info/warn/error) |
@@ -661,7 +686,13 @@ GOOGLE_CLOUD_PROJECT=my-project API_KEY=dev-key node examples/orchestrator/dist/
 
 ```bash
 docker build -t agent-mesh .
-docker run -p 8080:8080 -e GOOGLE_CLOUD_PROJECT=my-project agent-mesh
+docker run -p 127.0.0.1:8080:8080 \
+  -e GOOGLE_CLOUD_PROJECT=my-project \
+  -e API_KEY=replace-with-a-generated-key \
+  -e HOST=0.0.0.0 \
+  -e ALLOW_REMOTE_ACCESS=true \
+  -e ALLOWED_HOSTS=localhost,127.0.0.1 \
+  agent-mesh
 ```
 
 ### GCP Cloud Run
@@ -672,8 +703,24 @@ gcloud run deploy agent-mesh \
   --platform managed \
   --region us-central1 \
   --allow-unauthenticated \
-  --set-env-vars GOOGLE_CLOUD_PROJECT=my-project
+  --set-env-vars GOOGLE_CLOUD_PROJECT=my-project,HOST=0.0.0.0,ALLOW_REMOTE_ACCESS=true,ALLOWED_HOSTS=agent-mesh-xyz.run.app \
+  --set-secrets API_KEY=agent-mesh-api-key:latest
 ```
+
+### Storage Migration and Rollout
+
+Principal-scoped sessions add `principal_id` and `tenant_id`. Roll out the store changes before the
+new readers:
+
+- **Postgres:** run the additive `ensureSchema` migration before deployment. It backfills existing
+  rows to `default/default`, adds the ownership index, and applies non-null constraints. Stage large
+  tables because backfill and constraint changes can lock or scan them.
+- **Firestore:** backfill existing documents with `principal_id: "default"` and `tenant_id:
+  "default"`, then create the composite index for user, principal, tenant, status, and TTL. Direct
+  reads treat missing fields as the legacy default, but active-session queries require both fields.
+- **Redis:** migrate existing session and active-user keys to the principal/tenant namespaces while
+  preserving TTLs, or allow old sessions to expire before cutover. Unscoped keys are not searched by
+  the new readers.
 
 ### Register with Orchestrator
 

@@ -10,340 +10,209 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
-  NODE_VERSION: 22
+  NODE_VERSION: "26"
 
 jobs:
-  install:
-    name: Install Dependencies
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Save pnpm store
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.local/share/pnpm/store
-            node_modules
-            */*/node_modules
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-
-  audit:
-    name: Security Audit
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Audit dependencies
-        run: pnpm audit --audit-level high
-
-  format:
-    name: Code Format
-    runs-on: ubuntu-latest
-    needs: install
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
-
-      - name: Restore dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.local/share/pnpm/store
-            node_modules
-            */*/node_modules
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Check formatting
-        run: pnpm biome format --write . && git diff --exit-code
-
   lint:
-    name: Lint
+    name: Lint & Format
     runs-on: ubuntu-latest
-    needs: install
+    timeout-minutes: 10
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
-
-      - name: Restore dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.local/share/pnpm/store
-            node_modules
-            */*/node_modules
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Lint
-        run: pnpm lint
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm exec biome format .
+      - name: Fetch changeset base
+        run: git fetch --no-tags origin main
+      - name: Validate changesets
+        run: pnpm exec changeset status --since=origin/main --allow-no-changes
 
   typecheck:
     name: Type Check
     runs-on: ubuntu-latest
-    needs: install
+    timeout-minutes: 10
+    needs: lint
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
-
-      - name: Restore dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.local/share/pnpm/store
-            node_modules
-            */*/node_modules
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Type check
-        run: pnpm typecheck
-
-  build:
-    name: Build
-    runs-on: ubuntu-latest
-    needs: [lint, typecheck]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
-
-      - name: Restore dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.local/share/pnpm/store
-            node_modules
-            */*/node_modules
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Re-link workspace packages
-        run: pnpm install --frozen-lockfile --prefer-offline
-
-      - name: Build packages
-        run: pnpm build
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-dist
-          path: |
-            packages/*/dist
-            examples/*/dist
-          retention-days: 1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm typecheck
 
   test:
-    name: Test
+    name: Test (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
-    needs: build
+    timeout-minutes: 20
+    needs: lint
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20, 22]
+        node-version: ["22.19", "24", "26"]
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
-          cache: 'pnpm'
-
-      - name: Restore dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.local/share/pnpm/store
-            node_modules
-            */*/node_modules
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Re-link workspace packages
-        run: pnpm install --frozen-lockfile --prefer-offline
-
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: build-dist
-
-      - name: Run tests
-        run: pnpm test
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
 
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
-    needs: build
+    timeout-minutes: 20
+    needs: lint
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
-
-      - name: Restore dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.local/share/pnpm/store
-            node_modules
-            */*/node_modules
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Re-link workspace packages
-        run: pnpm install --frozen-lockfile --prefer-offline
-
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: build-dist
-
-      - name: Run tests with coverage
-        run: pnpm test:coverage
-
-      - name: Upload coverage reports
-        uses: actions/upload-artifact@v4
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:coverage
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage-reports
-          path: |
-            packages/*/coverage
+          path: packages/*/coverage
           retention-days: 7
 
-      - name: Post coverage summary
-        run: |
-          echo '## Test Coverage Summary' >> $GITHUB_STEP_SUMMARY
-          echo '| Package | Lines | Functions | Branches |' >> $GITHUB_STEP_SUMMARY
-          echo '|---------|-------|-----------|----------|' >> $GITHUB_STEP_SUMMARY
-          for pkg in packages/*/coverage/coverage-summary.json; do
-            if [ -f "$pkg" ]; then
-              name=$(basename $(dirname $(dirname "$pkg")))
-              lines=$(jq -r '.total.lines.pct // "N/A"' "$pkg")
-              funcs=$(jq -r '.total.functions.pct // "N/A"' "$pkg")
-              branches=$(jq -r '.total.branches.pct // "N/A"' "$pkg")
-              echo "| $name | $lines% | $funcs% | $branches% |" >> $GITHUB_STEP_SUMMARY
-            fi
-          done
-
-  docker-build:
-    name: Docker Build
+  security:
+    name: Repository Security Scan
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: lint
+    permissions:
+      contents: read
+      security-events: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --audit-level=low
+      - name: Scan repository dependencies and configuration
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          version: v0.77.0
+          scan-ref: .
+          skip-dirs: "**/node_modules"
+          format: sarif
+          output: trivy-repository-results.sarif
+          severity: LOW,MEDIUM,HIGH,CRITICAL
+          exit-code: "1"
+      - name: Upload repository scan results
+        uses: github/codeql-action/upload-sarif@v4
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        with:
+          sarif_file: trivy-repository-results.sarif
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+  live-stores:
+    name: Redis & PostgreSQL Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: lint
+    services:
+      redis:
+        image: redis:8
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: agent_mesh_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: agent_mesh_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    env:
+      REDIS_URL: redis://localhost:6379
+      POSTGRES_URL: postgresql://postgres:agent_mesh_test@localhost:5432/agent_mesh_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @reaatech/agent-mesh-redis exec vitest run src/session.store.live.test.ts
+      - run: pnpm --filter @reaatech/agent-mesh-postgres exec vitest run src/session.store.live.test.ts
 
-      - name: Build Docker image
-        uses: docker/build-push-action@v6
+  docker:
+    name: Docker Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [typecheck, test, coverage, security, live-stores]
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose config
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
           push: false
-          tags: agent-mesh:latest
+          load: true
+          tags: agent-mesh:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-  docker-compose:
-    name: Docker Compose
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Validate Docker Compose
-        run: docker compose config
+      - name: Scan runtime image for fixable vulnerabilities
+        run: >-
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+          aquasec/trivy:0.77.0 image --scanners vuln --ignore-unfixed
+          --severity LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 agent-mesh:ci
 
   all-checks:
     name: All Checks Passed
     runs-on: ubuntu-latest
-    needs: [audit, format, lint, typecheck, build, test, coverage, docker-build, docker-compose]
+    needs: [lint, typecheck, test, coverage, security, live-stores, docker]
     if: always()
     steps:
-      - name: Check all jobs passed
-        run: |
+      - run: |
           check() {
             if [ "$1" != "success" ]; then
               echo "$2 did not succeed: $1"
               exit 1
             fi
           }
-          check '${{ needs.audit.result }}' 'Security Audit'
-          check '${{ needs.format.result }}' 'Code Format'
-          check '${{ needs.lint.result }}' 'Lint'
+          check '${{ needs.lint.result }}' 'Lint & Format'
           check '${{ needs.typecheck.result }}' 'Type Check'
-          check '${{ needs.build.result }}' 'Build'
           check '${{ needs.test.result }}' 'Test'
           check '${{ needs.coverage.result }}' 'Coverage'
-          check '${{ needs.docker-build.result }}' 'Docker Build'
-          check '${{ needs.docker-compose.result }}' 'Docker Compose'
+          check '${{ needs.security.result }}' 'Security'
+          check '${{ needs.live-stores.result }}' 'Redis & PostgreSQL Integration'
+          check '${{ needs.docker.result }}' 'Docker'
           echo "All checks passed!"

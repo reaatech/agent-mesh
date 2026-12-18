@@ -1,6 +1,6 @@
 import type { CircuitBreakerState, SessionRecord } from '@reaatech/agent-mesh';
 import type { Redis } from 'ioredis';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RedisBreakerStore } from './breaker.store.js';
 import { RedisSessionStore } from './session.store.js';
 
@@ -8,25 +8,42 @@ import { RedisSessionStore } from './session.store.js';
 // (real cross-instance behaviour needs a live server; see package README).
 class FakeRedis {
   store = new Map<string, string>();
+  expiries = new Map<string, number>();
   // biome-ignore lint/suspicious/noExplicitAny: variadic SET modifiers (PX/NX/KEEPTTL)
   async set(key: string, value: string, ...args: any[]): Promise<'OK' | null> {
     if (args.includes('NX') && this.store.has(key)) {
       return null;
     }
     this.store.set(key, value);
+    if (!args.includes('KEEPTTL')) {
+      this.expiries.delete(key);
+    }
+    const px = args.indexOf('PX');
+    if (px >= 0) {
+      this.expiries.set(key, Date.now() + Number(args[px + 1]));
+    }
     return 'OK';
   }
   async get(key: string): Promise<string | null> {
+    const expiry = this.expiries.get(key);
+    if (expiry !== undefined && expiry <= Date.now()) {
+      this.store.delete(key);
+      this.expiries.delete(key);
+      return null;
+    }
     return this.store.get(key) ?? null;
   }
   async del(key: string): Promise<number> {
+    this.expiries.delete(key);
     return this.store.delete(key) ? 1 : 0;
   }
   async mget(keys: string[]): Promise<(string | null)[]> {
     return keys.map((k) => this.store.get(k) ?? null);
   }
   async pttl(key: string): Promise<number> {
-    return this.store.has(key) ? 100_000 : -2;
+    if (!this.store.has(key)) return -2;
+    const expiry = this.expiries.get(key);
+    return expiry === undefined ? -1 : Math.max(0, expiry - Date.now());
   }
   async scan(_cursor: string, _m: string, match: string): Promise<[string, string[]]> {
     const prefix = match.replace('*', '');
@@ -34,7 +51,9 @@ class FakeRedis {
   }
 }
 
-function makeSession(overrides: Partial<SessionRecord> = {}): SessionRecord {
+function makeSession(
+  overrides: Partial<SessionRecord> & { principal_id?: string; tenant_id?: string } = {},
+): SessionRecord & { principal_id?: string; tenant_id?: string } {
   const now = new Date();
   return {
     session_id: 's1',
@@ -73,6 +92,64 @@ describe('RedisSessionStore', () => {
     await store.close('s1', 'completed');
     expect((await store.get('s1'))?.status).toBe('completed');
     expect(await store.getActiveByUser('u1')).toBeNull();
+  });
+
+  it('namespaces identical users and guessed IDs by principal and tenant', async () => {
+    const redis = new FakeRedis();
+    const store = new RedisSessionStore(redis as unknown as Redis);
+    const ownerA = { principalId: 'principal-a', tenantId: 'tenant-a' };
+    const ownerB = { principalId: 'principal-b', tenantId: 'tenant-b' };
+    await store.create(
+      makeSession({
+        session_id: crypto.randomUUID(),
+        user_id: 'shared-user',
+        principal_id: 'principal-a',
+        tenant_id: 'tenant-a',
+      }),
+    );
+    const sessionB = makeSession({
+      session_id: crypto.randomUUID(),
+      user_id: 'shared-user',
+      principal_id: 'principal-b',
+      tenant_id: 'tenant-b',
+    });
+    await store.create(sessionB);
+
+    expect((await store.getActiveByUser('shared-user', ownerB))?.session_id).toBe(
+      sessionB.session_id,
+    );
+    expect(await store.get(sessionB.session_id, ownerA)).toBeNull();
+    expect(
+      [...redis.store.keys()].some(
+        (key) => key.includes('tenant:tenant-b:principal:principal-b') && key.includes(':user:'),
+      ),
+    ).toBe(true);
+  });
+
+  it('expires a closed session after the normal TTL', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    try {
+      const redis = new FakeRedis();
+      const store = new RedisSessionStore(redis as unknown as Redis);
+      const owner = { principalId: 'principal-a', tenantId: 'tenant-a' };
+      const session = makeSession({
+        principal_id: owner.principalId,
+        tenant_id: owner.tenantId,
+      });
+      await store.create(session);
+      await store.close(session.session_id, 'completed', { ttlMs: 30 * 60 * 1000, owner });
+
+      const key = [...redis.store.keys()].find((candidate) => candidate.includes(':session:s1'));
+      expect(key).toBeDefined();
+      expect(await redis.pttl(key ?? '')).toBe(30 * 60 * 1000);
+      expect((await store.get(session.session_id, owner))?.status).toBe('completed');
+
+      vi.advanceTimersByTime(30 * 60 * 1000 + 1);
+      expect(await store.get(session.session_id, owner)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

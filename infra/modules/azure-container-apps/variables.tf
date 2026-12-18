@@ -74,7 +74,7 @@ variable "secret_env_vars" {
     secret_name = string
     value       = string
   }))
-  default  = {}
+  default   = {}
   sensitive = true
 }
 
@@ -88,4 +88,11 @@ variable "tags" {
   description = "Tags to apply to resources"
   type        = map(string)
   default     = {}
+}
+
+
+variable "key_vault_allowed_ip_rules" {
+  description = "Public IP addresses allowed to manage Key Vault during deployment"
+  type        = list(string)
+  default     = []
 }

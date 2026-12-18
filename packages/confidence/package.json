@@ -27,6 +27,9 @@
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit"
   },
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "dependencies": {
     "@reaatech/agent-mesh": "workspace:*",
     "@reaatech/agent-mesh-classifier": "workspace:*",
@@ -35,12 +38,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/reaatech/agent-mesh.git",
+    "url": "git+https://github.com/reaatech/agent-mesh.git",
     "directory": "packages/confidence"
   },
   "devDependencies": {
-    "tsup": "^8.4.0",
-    "@types/node": "^26.1.0"
+    "@types/node": "^26.6.12",
+    "tsup": "^9.0.0"
   },
   "author": "Rick Somers <rick@reaatech.com> (https://reaatech.com)",
   "homepage": "https://github.com/reaatech/agent-mesh/tree/main/packages/confidence#readme",

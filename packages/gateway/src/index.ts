@@ -1,10 +1,27 @@
-export { authMiddleware, clearAuthCache } from './auth.middleware.js';
+export {
+  type AuthContext,
+  type AuthenticatedRequest,
+  authMiddleware,
+  clearAuthCache,
+  getAuthContext,
+} from './auth.middleware.js';
 export {
   deepHealthCheck,
   handleInternalRequest,
   handleRequest,
   healthCheck,
 } from './entry.handler.js';
+export {
+  assertListenerSecurity,
+  createHttpSecurityMiddleware,
+  DEFAULT_ALLOWED_HOSTS,
+  getValidatedHost,
+  type HttpSecurityOptions,
+  httpSecurityMiddleware,
+  isOriginAllowed,
+  type ListenerSecurityOptions,
+  normalizeHttpOrigin,
+} from './http-security.js';
 export {
   clearRateLimitBuckets,
   getBucketState,

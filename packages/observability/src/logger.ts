@@ -16,16 +16,36 @@ function redactPii(value: string): string {
   return redacted;
 }
 
-function redactObject(obj: Record<string, unknown>): Record<string, unknown> {
+const SENSITIVE_KEYS = new Set([
+  'apikey',
+  'apikeys',
+  'apikeyidentitiesjson',
+  'authorization',
+  'password',
+  'token',
+  'accesstoken',
+  'refreshtoken',
+  'idtoken',
+  'secret',
+  'clientsecret',
+  'credential',
+  'credentials',
+]);
+
+function redactValue(value: unknown): unknown {
+  if (typeof value === 'string') return redactPii(value);
+  if (Array.isArray(value)) return value.map(redactValue);
+  if (value !== null && typeof value === 'object') {
+    return redactSensitiveData(value as Record<string, unknown>);
+  }
+  return value;
+}
+
+export function redactSensitiveData(obj: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(obj)) {
-    if (typeof value === 'string') {
-      result[key] = redactPii(value);
-    } else if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-      result[key] = redactObject(value as Record<string, unknown>);
-    } else {
-      result[key] = value;
-    }
+    const normalizedKey = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
+    result[key] = SENSITIVE_KEYS.has(normalizedKey) ? '[REDACTED]' : redactValue(value);
   }
   return result;
 }
@@ -51,7 +71,7 @@ const structuredFormat = winston.format.combine(
         logEntry.session_id = session_id;
       }
 
-      const redactedMeta = redactObject(meta as Record<string, unknown>);
+      const redactedMeta = redactSensitiveData(meta as Record<string, unknown>);
       Object.assign(logEntry, redactedMeta);
 
       return JSON.stringify(logEntry);

@@ -11,12 +11,12 @@ This monorepo provides the full orchestrator stack for building multi-agent AI s
 ## Features
 
 - **Confidence-gated routing** — a 5-rule decision tree (route / clarify / fallback) with per-agent confidence thresholds. **Pluggable classifier** (`ClassifierProvider`): Gemini Flash by default, or inject any model — including a host-resolved one.
-- **Agent dispatch** — StreamableHTTP MCP transport (connection pooling, retries, Zod-validated responses) **or an in-process transport** (`type: 'inprocess'`) for agents co-located with the orchestrator, with a `metadata` passthrough for host context (e.g. a tenant `orgId`).
-- **Per-agent circuit breakers** — Three-state (CLOSED/OPEN/HALF_OPEN) with exponential backoff and cross-instance leader election. **Pluggable persistence** (`BreakerStore`): Firestore by default, or Postgres/Redis.
-- **Session management** — multi-turn sessions with sliding TTL, turn history, workflow-state passthrough, and classification bypass. **Pluggable persistence** (`SessionStore`): Firestore by default, or Postgres/Redis/in-memory.
-- **Hot-reload agent registry** — YAML-based agent configuration with `${ENV_VAR}` expansion, SIGHUP reload, SSRF-safe URL validation, and cross-agent invariant enforcement
-- **Express gateway** — API key authentication (Secret Manager-backed), token bucket rate limiting, TLS enforcement with HSTS, and Slack profile resolution
-- **MCP server interface** — Exposes the orchestrator as an MCP-compliant agent with JSON-RPC 2.0 routing, tool registration, and SSE transport
+- **Agent dispatch** — StreamableHTTP MCP transport (bounded connection pooling, retries, per-connection DNS/IP validation and pinned connectors, Zod-validated responses, and `AbortSignal` cancellation) **or an in-process transport** (`type: 'inprocess'`) for agents co-located with the orchestrator, with a `metadata` passthrough and first-class tenant scope.
+- **Tenant-scoped circuit breakers** — Three-state (CLOSED/OPEN/HALF_OPEN) with exponential backoff and cross-instance leader election, isolated by tenant and agent. **Pluggable persistence** (`BreakerStore`): Firestore by default, or Postgres/Redis.
+- **Session management** — principal/tenant-scoped multi-turn sessions with sliding TTL, bounded retention after closure, turn history, workflow-state passthrough, and classification bypass. **Pluggable persistence** (`SessionStore`): Firestore by default, or Postgres/Redis/in-memory.
+- **Hot-reload agent registry** — YAML-based agent configuration with `${ENV_VAR}` expansion, SIGHUP reload, literal and DNS/IP SSRF validation, and cross-agent invariant enforcement
+- **Express gateway** — authenticated principal/tenant identities (Secret Manager-backed), exact Host/Origin allowlists, nonsecret token bucket rate limiting, safe TLS redirects with HSTS, and Slack profile resolution
+- **MCP server interface** — Authenticated MCP methods exposing the orchestrator with JSON-RPC 2.0 routing, ownership-checked session access, tool registration, and SSE transport
 - **Observability** — Winston structured logging with PII redaction, OpenTelemetry tracing and metrics, and audit event logging for compliance
 
 ## Installation
@@ -135,6 +135,7 @@ See the [`examples/orchestrator/`](./examples/orchestrator/) directory for the c
 - [`ARCHITECTURE.md`](./ARCHITECTURE.md) — System design, data flows, and component relationships
 - [`AGENTS.md`](./AGENTS.md) — Agent development guide with MCP protocol contract and skill system
 - [`CONTRIBUTING.md`](./CONTRIBUTING.md) — Contribution workflow and code standards
+- [`SECURITY.md`](./SECURITY.md) — Private reporting, supported versions, and deployment security requirements
 
 ## License
 

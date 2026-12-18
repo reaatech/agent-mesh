@@ -3,13 +3,22 @@
  * Main entry point
  */
 
+import { pathToFileURL } from 'node:url';
 import './otel.js';
-import { env, MAX_REQUEST_BODY_SIZE, SERVICE_NAME, SERVICE_VERSION } from '@reaatech/agent-mesh';
 import {
+  type Env,
+  env,
+  MAX_REQUEST_BODY_SIZE,
+  SERVICE_NAME,
+  SERVICE_VERSION,
+} from '@reaatech/agent-mesh';
+import {
+  assertListenerSecurity,
   authMiddleware,
   deepHealthCheck,
   handleRequest,
   healthCheck,
+  httpSecurityMiddleware,
   rateLimiterMiddleware,
   tlsMiddleware,
 } from '@reaatech/agent-mesh-gateway';
@@ -21,28 +30,46 @@ import {
   stopCircuitBreakerPersistence,
 } from '@reaatech/agent-mesh-utils';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 
-async function main(): Promise<void> {
-  logger.info('Starting agent-mesh', { service: SERVICE_NAME, version: SERVICE_VERSION });
+function assertSecureListener(): void {
+  assertListenerSecurity({
+    host: env.HOST,
+    allowRemoteAccess: env.ALLOW_REMOTE_ACCESS,
+    allowedHosts: env.ALLOWED_HOSTS,
+  });
+}
 
-  await initRegistry();
-
-  setupSighupHandler();
-
-  if (env.ENABLE_CIRCUIT_BREAKER) {
-    startCircuitBreakerPersistence().catch((err: Error) => {
-      logger.error('Failed to start circuit breaker persistence', { err, service: SERVICE_NAME });
-    });
-  }
+export function createApp(): express.Express {
+  assertSecureListener();
 
   const app = express();
 
   app.set('trust proxy', 1);
+  app.use(httpSecurityMiddleware);
   app.use(tlsMiddleware);
 
   app.use(express.json({ limit: MAX_REQUEST_BODY_SIZE }));
   app.use(express.urlencoded({ extended: true, limit: MAX_REQUEST_BODY_SIZE }));
   app.use(rateLimiterMiddleware);
+  app.use(
+    '/mcp',
+    rateLimit({
+      windowMs: env.RATE_LIMIT_WINDOW_MS,
+      limit: env.RATE_LIMIT_MAX_REQUESTS,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+    }),
+  );
+  app.use(
+    '/v1/request',
+    rateLimit({
+      windowMs: env.RATE_LIMIT_WINDOW_MS,
+      limit: env.RATE_LIMIT_MAX_REQUESTS,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+    }),
+  );
   app.use(mcpMiddleware);
 
   app.get('/health', healthCheck);
@@ -70,10 +97,40 @@ async function main(): Promise<void> {
     },
   );
 
-  const server = app.listen(env.PORT, () => {
+  return app;
+}
+
+export function assertStandaloneConfig(config: Env = env): void {
+  if (!config.GOOGLE_CLOUD_PROJECT) {
+    throw new Error('GOOGLE_CLOUD_PROJECT is required for the standalone orchestrator');
+  }
+  if (!config.API_KEY && !config.API_KEY_SECRET_NAME && !process.env.API_KEY_IDENTITIES_JSON) {
+    throw new Error(
+      'Standalone orchestrator authentication requires API_KEY, API_KEY_SECRET_NAME, or API_KEY_IDENTITIES_JSON',
+    );
+  }
+}
+
+export async function main(): Promise<void> {
+  assertStandaloneConfig();
+  assertSecureListener();
+  logger.info('Starting agent-mesh', { service: SERVICE_NAME, version: SERVICE_VERSION });
+
+  await initRegistry();
+
+  setupSighupHandler();
+
+  if (env.ENABLE_CIRCUIT_BREAKER) {
+    startCircuitBreakerPersistence().catch((err: Error) => {
+      logger.error('Failed to start circuit breaker persistence', { err, service: SERVICE_NAME });
+    });
+  }
+
+  const server = createApp().listen(env.PORT, env.HOST, () => {
     logger.info('Listening', {
       service: SERVICE_NAME,
       version: SERVICE_VERSION,
+      host: env.HOST,
       port: env.PORT,
       nodeEnv: env.NODE_ENV,
     });
@@ -99,7 +156,10 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
-main().catch((err: Error) => {
-  logger.error('Failed to start', { err, service: SERVICE_NAME });
-  process.exit(1);
-});
+const entryPoint = process.argv[1];
+if (entryPoint && import.meta.url === pathToFileURL(entryPoint).href) {
+  main().catch((err: Error) => {
+    logger.error('Failed to start', { err, service: SERVICE_NAME });
+    process.exit(1);
+  });
+}

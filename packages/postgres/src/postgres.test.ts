@@ -11,9 +11,11 @@ type Responder = (sql: string, params?: unknown[]) => QueryResult;
 // FOR UPDATE, timestamptz) needs a live Postgres; see the package README.
 class MockPool {
   calls: string[] = [];
+  queries: Array<{ sql: string; params?: unknown[] }> = [];
   constructor(private readonly responder: Responder) {}
   async query(sql: string, params?: unknown[]): Promise<QueryResult> {
     this.calls.push(sql);
+    this.queries.push({ sql, params });
     return this.responder(sql, params);
   }
   async connect() {
@@ -34,6 +36,9 @@ describe('ensureSchema', () => {
     expect(
       pool.calls.some((s) => s.includes('CREATE TABLE IF NOT EXISTS agent_mesh_sessions')),
     ).toBe(true);
+    expect(pool.calls[0]).toContain('ADD COLUMN IF NOT EXISTS principal_id');
+    expect(pool.calls[0]).toContain("UPDATE agent_mesh_sessions SET tenant_id = 'default'");
+    expect(pool.calls[0]).toContain('idx_agent_mesh_sessions_owner_user_active');
   });
 });
 
@@ -41,7 +46,10 @@ describe('PostgresSessionStore', () => {
   it('maps a row to a SessionRecord', async () => {
     const ttl = new Date(Date.now() + 60_000);
     const pool = new MockPool((sql) => {
-      if (sql.startsWith('SELECT * FROM agent_mesh_sessions WHERE session_id')) {
+      if (
+        sql.startsWith('SELECT * FROM agent_mesh_sessions') &&
+        sql.includes('WHERE session_id = $1')
+      ) {
         return {
           rows: [
             {
@@ -69,7 +77,35 @@ describe('PostgresSessionStore', () => {
     expect(rec?.session_id).toBe('s1');
     expect(rec?.turn_history).toHaveLength(1);
     expect(rec?.metadata).toEqual({ orgId: 'org-1' });
+    expect(rec).toMatchObject({ principal_id: 'default', tenant_id: 'default' });
     expect(rec?.ttl).toBe(ttl);
+  });
+
+  it('scopes reads and active-user indexes by principal and tenant', async () => {
+    const pool = new MockPool(() => ({ rows: [] }));
+    const store = new PostgresSessionStore(pool as unknown as Pool);
+    const owner = { principalId: 'principal-b', tenantId: 'tenant-b' };
+
+    await store.get('guessed-session', owner);
+    await store.getActiveByUser('shared-user', owner);
+
+    expect(pool.queries[0]?.sql).toContain('principal_id = $2 AND tenant_id = $3');
+    expect(pool.queries[0]?.params).toEqual(['guessed-session', 'principal-b', 'tenant-b']);
+    expect(pool.queries[1]?.params).toEqual(['shared-user', 'principal-b', 'tenant-b']);
+  });
+
+  it('sets a bounded TTL when closing instead of clearing it', async () => {
+    const pool = new MockPool(() => ({ rows: [] }));
+    const store = new PostgresSessionStore(pool as unknown as Pool);
+    const owner = { principalId: 'principal-a', tenantId: 'tenant-a' };
+
+    await store.close('s1', 'completed', { ttlMs: 60_000, owner });
+
+    const close = pool.queries[0];
+    expect(close?.sql).not.toContain('ttl = NULL');
+    expect(close?.sql).toContain('ttl = $6');
+    expect(close?.params?.slice(0, 4)).toEqual(['s1', 'principal-a', 'tenant-a', 'completed']);
+    expect(close?.params?.[5]).toBeInstanceOf(Date);
   });
 });
 
