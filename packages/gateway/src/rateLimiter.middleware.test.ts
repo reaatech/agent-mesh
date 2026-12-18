@@ -56,7 +56,7 @@ describe('rate limiter client identity', () => {
     expect(getBucketState('ip:198.51.100.99')).toBeUndefined();
   });
 
-  it('uses a keyed HMAC instead of a raw API key', () => {
+  it('uses a salted scrypt fingerprint instead of a raw API key', () => {
     const apiKey = 'secret-api-key';
 
     rateLimiterMiddleware(

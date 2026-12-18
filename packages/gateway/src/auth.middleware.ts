@@ -129,7 +129,7 @@ function keyFingerprint(key: string): string {
 }
 
 function keyDigest(key: string): Buffer {
-  return crypto.createHmac('sha256', KEY_FINGERPRINT_SECRET).update(key).digest();
+  return crypto.scryptSync(key, KEY_FINGERPRINT_SECRET, 32);
 }
 
 function keysEqual(left: string, right: string): boolean {

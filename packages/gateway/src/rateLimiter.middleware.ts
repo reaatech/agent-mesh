@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { randomBytes, scryptSync } from 'node:crypto';
 import { env } from '@reaatech/agent-mesh';
 import type { NextFunction, Request, Response } from 'express';
 
@@ -84,7 +84,7 @@ function getClientId(req: Request): string {
         ? headerApiKey
         : undefined;
   if (apiKey?.trim()) {
-    const digest = createHmac('sha256', KEY_FINGERPRINT_SECRET).update(apiKey.trim()).digest('hex');
+    const digest = scryptSync(apiKey.trim(), KEY_FINGERPRINT_SECRET, 32).toString('hex');
     return `key:${digest}`;
   }
 
