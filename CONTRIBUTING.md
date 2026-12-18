@@ -141,7 +141,18 @@ test: add routing contract tests
 
 Include a changeset for every affected publishable package. Before review, run `pnpm lint`, `pnpm exec biome format .`, `pnpm typecheck`, `pnpm test`, `pnpm test:coverage`, `pnpm build`, and `pnpm audit --audit-level=low`. Exercise real stores and containers when changing persistence or deployment code, and inspect packed artifacts without calling paid providers.
 
-After review and merge, a maintainer runs the manual **Release** workflow. It verifies NPM authentication, changesets, tests, audit, and builds before publishing with provenance. Security advisories and NPM publication remain separate maintainer decisions.
+After review and merge, a maintainer runs the manual **Release** workflow. Publishing is tokenless: the GitHub-hosted workflow uses pnpm 12.29.0 and GitHub OIDC to authenticate with npm. It validates changesets, tests, audit, and builds before Changesets invokes `pnpm publish` with provenance enabled through `PNPM_CONFIG_PROVENANCE=true`.
+
+Each publishable package must have its own npm trusted publisher configured for repository `reaatech/agent-mesh`, workflow `release.yml`, and a blank environment. Grant direct publish permission to each package with:
+
+```bash
+npm trust github @reaatech/agent-mesh \
+  --repo reaatech/agent-mesh \
+  --file release.yml \
+  --allow-publish
+```
+
+Repeat the command with every `@reaatech/agent-mesh-*` package name. Provenance links each published package version to this repository and workflow. Security advisories and npm publication remain separate maintainer decisions.
 
 ## License
 
