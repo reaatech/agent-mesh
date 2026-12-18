@@ -1,6 +1,6 @@
 {
   "name": "@reaatech/agent-mesh-mcp-server",
-  "version": "1.0.2",
+  "version": "2.0.0",
   "type": "module",
   "description": "MCP server layer exposing agent-mesh orchestrator as an MCP agent",
   "license": "MIT",
