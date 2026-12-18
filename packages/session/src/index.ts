@@ -1,6 +1,12 @@
 export { getFirestore, resetFirestore } from './firestoreClient.js';
 export { sessionMiddleware } from './session.middleware.js';
 export {
+  DEFAULT_SESSION_OWNER,
+  type OwnedSessionRecord,
+  type SessionOwner,
+  type SessionOwnershipFields,
+} from './session.ownership.js';
+export {
   appendTurn,
   closeSession,
   createSession,

@@ -12,9 +12,6 @@ updates:
       prefix: "build(deps)"
       prefix-development: "build(deps-dev)"
       include: "scope"
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-minor"]
     labels:
       - "dependencies"
     open-pull-requests-limit: 10
@@ -29,8 +26,5 @@ updates:
     commit-message:
       prefix: "build(docker)"
       include: "scope"
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-minor"]
     labels:
       - "dependencies"

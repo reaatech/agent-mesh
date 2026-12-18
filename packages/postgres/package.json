@@ -27,6 +27,9 @@
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit"
   },
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "peerDependencies": {
     "pg": ">=8"
   },
@@ -34,14 +37,14 @@
     "@reaatech/agent-mesh": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^26.1.0",
-    "@types/pg": "^8.11.10",
-    "pg": "^8.13.1",
-    "tsup": "^8.4.0"
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "tsup": "^9.0.0"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/reaatech/agent-mesh.git",
+    "url": "git+https://github.com/reaatech/agent-mesh.git",
     "directory": "packages/postgres"
   },
   "author": "Rick Somers <rick@reaatech.com> (https://reaatech.com)",

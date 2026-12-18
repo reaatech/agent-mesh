@@ -43,6 +43,7 @@ lerna-debug.log*
 # Temporary files
 tmp/
 temp/
+.tmp/
 .cache/
 
 # Terraform

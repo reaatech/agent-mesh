@@ -1,5 +1,7 @@
+import type { TurnEntry } from '@reaatech/agent-mesh';
 import { recordSessionLookupDuration } from '@reaatech/agent-mesh-observability';
 import type { NextFunction, Request, Response } from 'express';
+import type { SessionOwner } from './session.ownership.js';
 import { getActiveSession } from './session.service.js';
 
 type SessionContext = {
@@ -43,16 +45,17 @@ export async function sessionMiddleware(
 
   try {
     const userId = String(req.headers['x-user-id'] ?? '');
+    const authContext = (req as Request & { authContext?: SessionOwner }).authContext;
 
-    if (!userId) {
+    if (!userId || !authContext?.principalId || !authContext.tenantId) {
       sessionRequest.sessionContext = emptySessionContext();
       recordSessionLookupDuration(Date.now() - start, false);
       next();
       return;
     }
 
-    const session = await getActiveSession(userId);
-    if (!session || session.status !== 'active') {
+    const session = await getActiveSession(userId, authContext);
+    if (session?.status !== 'active') {
       sessionRequest.sessionContext = emptySessionContext();
       recordSessionLookupDuration(Date.now() - start, false);
       next();
@@ -63,7 +66,7 @@ export async function sessionMiddleware(
       sessionId: session.session_id,
       activeAgent: session.active_agent,
       bypassClassifier: true,
-      turnHistory: session.turn_history.map((turn) => ({
+      turnHistory: session.turn_history.map((turn: TurnEntry) => ({
         role: turn.role,
         content: turn.content,
         timestamp: turn.timestamp,

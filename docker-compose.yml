@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # Main orchestrator service
   orchestrator:
@@ -7,9 +5,12 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       - NODE_ENV=development
+      - HOST=0.0.0.0
+      - ALLOW_REMOTE_ACCESS=true
+      - ALLOWED_HOSTS=localhost,127.0.0.1,[::1]
       - PORT=8080
       - GOOGLE_CLOUD_PROJECT=local-dev
       - FIRESTORE_EMULATOR_HOST=firestore-emulator:8040
@@ -31,45 +32,44 @@ services:
 
   # Firestore emulator
   firestore-emulator:
-    image: google/cloud-sdk:latest
+    image: google/cloud-sdk@sha256:bb464c2ed1251b7299dda2c0c6d02fe1c40c1203ce3a139fa266688e345ddf4b
     command: >
       gcloud beta emulators firestore start
       --host-port=0.0.0.0:8040
       --project=local-dev
     ports:
-      - "8040:8040"
+      - "127.0.0.1:8040:8040"
     environment:
       - FIRESTORE_PROJECT_ID=local-dev
 
   # Pub/Sub emulator
   pubsub-emulator:
-    image: google/cloud-sdk:latest
+    image: google/cloud-sdk@sha256:bb464c2ed1251b7299dda2c0c6d02fe1c40c1203ce3a139fa266688e345ddf4b
     command: >
       gcloud beta emulators pubsub start
       --host-port=0.0.0.0:8030
       --project=local-dev
     ports:
-      - "8030:8030"
+      - "127.0.0.1:8030:8030"
     environment:
       - PUBSUB_PROJECT_ID=local-dev
 
   # OpenTelemetry Collector
   otel-collector:
-    image: otel/opentelemetry-collector:latest
+    image: otel/opentelemetry-collector@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83
     ports:
-      - "4317:4317"   # OTLP gRPC
-      - "4318:4318"   # OTLP HTTP
-      - "8889:8889"   # Prometheus metrics
+      - "127.0.0.1:4317:4317"   # OTLP gRPC
+      - "127.0.0.1:4318:4318"   # OTLP HTTP
+      - "127.0.0.1:8889:8889"   # Prometheus metrics
     volumes:
       - ./docker/otel-collector-config.yaml:/etc/otel-collector-config.yaml
     command: ["--config=/etc/otel-collector-config.yaml"]
 
   # Jaeger for tracing
   jaeger:
-    image: jaegertracing/all-in-one:latest
+    image: jaegertracing/all-in-one@sha256:ab6f1a1f0fb49ea08bcd19f6b84f6081d0d44b364b6de148e1798eb5816bacac
     ports:
-      - "16686:16686"  # Jaeger UI
-      - "4317:4317"    # OTLP gRPC (alternative)
+      - "127.0.0.1:16686:16686"  # Jaeger UI
     environment:
       - COLLECTOR_OTLP_ENABLED=true
 
@@ -79,12 +79,16 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
     environment:
       - NODE_ENV=development
+      - HOST=0.0.0.0
+      - ALLOW_REMOTE_ACCESS=true
+      - ALLOWED_HOSTS=localhost,127.0.0.1,[::1]
       - PORT=8080
       - GOOGLE_CLOUD_PROJECT=local-dev
       - FIRESTORE_EMULATOR_HOST=firestore-emulator:8040
+      - API_KEY=dev-api-key
       - LOG_LEVEL=debug
     command: ["node", "dist/index.js"]
     depends_on:

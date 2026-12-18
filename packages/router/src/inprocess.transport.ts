@@ -9,6 +9,7 @@ import type { AgentConfig, AgentResponse, ContextPacket } from '@reaatech/agent-
 export type InProcessHandler = (
   context: ContextPacket,
   agent: AgentConfig,
+  signal?: AbortSignal,
 ) => Promise<AgentResponse> | AgentResponse;
 
 const handlers = new Map<string, InProcessHandler>();
@@ -37,10 +38,12 @@ export function resetInProcessAgents(): void {
 export async function dispatchInProcess(
   agent: AgentConfig,
   context: ContextPacket,
+  signal?: AbortSignal,
 ): Promise<AgentResponse> {
+  signal?.throwIfAborted();
   const handler = handlers.get(agent.agent_id);
   if (!handler) {
     throw new Error(`No in-process handler registered for agent ${agent.agent_id}`);
   }
-  return handler(context, agent);
+  return handler(context, agent, signal);
 }

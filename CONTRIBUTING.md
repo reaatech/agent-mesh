@@ -6,31 +6,31 @@ Thank you for your interest in contributing to agent-mesh! This document provide
 
 1. Fork the repository
 2. Clone your fork: `git clone https://github.com/reaatech/agent-mesh.git`
-3. Install dependencies: `npm install`
+3. Install dependencies: `pnpm install`
 4. Create a branch: `git checkout -b feature/your-feature`
 
 ## Development Workflow
 
 ### Prerequisites
 
-- Node.js 22 LTS (see `.nvmrc`)
-- npm or pnpm
+- Node.js 22.18+ (CI covers Node 22, 24, and 26)
+- pnpm 12.29+
 - Docker (for local testing with emulators)
 
 ### Running Locally
 
 ```bash
 # Install dependencies
-npm install
+pnpm install
 
 # Start development server
-npm run dev
+pnpm dev
 
 # Run tests
-npm run test
+pnpm test
 
 # Build
-npm run build
+pnpm build
 ```
 
 ### With Docker
@@ -57,20 +57,20 @@ docker compose up --build
 
 ```bash
 # Check linting
-npm run lint
+pnpm lint
 
 # Auto-fix
-npm run lint:fix
+pnpm lint:fix
 ```
 
 ### Formatting
 
 ```bash
 # Check formatting
-npm run format:check
+pnpm format:check
 
 # Auto-format
-npm run format
+pnpm format
 ```
 
 ## Testing
@@ -79,13 +79,13 @@ npm run format
 
 ```bash
 # All tests
-npm run test
+pnpm test
 
 # With coverage
-npm run test:coverage
+pnpm test:coverage
 
 # Watch mode
-npm run test:watch
+pnpm test:watch
 ```
 
 ### Test Categories
@@ -136,6 +136,12 @@ test: add routing contract tests
 - Include environment details
 - Provide reproduction steps
 - Add logs when relevant
+
+## Release Readiness
+
+Include a changeset for every affected publishable package. Before review, run `pnpm lint`, `pnpm exec biome format .`, `pnpm typecheck`, `pnpm test`, `pnpm test:coverage`, `pnpm build`, and `pnpm audit --audit-level=low`. Exercise real stores and containers when changing persistence or deployment code, and inspect packed artifacts without calling paid providers.
+
+After review and merge, a maintainer runs the manual **Release** workflow. It verifies NPM authentication, changesets, tests, audit, and builds before publishing with provenance. Security advisories and NPM publication remain separate maintainer decisions.
 
 ## License
 

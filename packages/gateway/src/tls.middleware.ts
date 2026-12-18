@@ -1,5 +1,6 @@
 import { env } from '@reaatech/agent-mesh';
 import type { NextFunction, Request, Response } from 'express';
+import { getValidatedHost } from './http-security.js';
 
 function isHttps(req: Request): boolean {
   if (req.secure) {
@@ -12,6 +13,22 @@ function isHttps(req: Request): boolean {
     return true;
   }
   return false;
+}
+
+function getPublicBaseUrl(): string | null {
+  if (!env.PUBLIC_BASE_URL) {
+    return null;
+  }
+
+  try {
+    const url = new URL(env.PUBLIC_BASE_URL);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+      return null;
+    }
+    return url.href.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
 }
 
 function shouldEnforceHttps(req: Request): boolean {
@@ -32,9 +49,18 @@ function shouldEnforceHttps(req: Request): boolean {
 
 function httpsRedirect(req: Request, res: Response, next: NextFunction): void {
   if (shouldEnforceHttps(req)) {
-    const host = req.get('Host');
-    const url = `https://${host}${req.originalUrl}`;
-    res.redirect(301, url);
+    const publicBaseUrl = getPublicBaseUrl();
+    if (publicBaseUrl) {
+      res.redirect(301, `${publicBaseUrl}${req.originalUrl}`);
+      return;
+    }
+
+    const host = getValidatedHost(req.get('Host'));
+    if (!host) {
+      res.status(400).json({ error: 'Invalid Host header' });
+      return;
+    }
+    res.redirect(301, `https://${host}${req.originalUrl}`);
     return;
   }
   next();

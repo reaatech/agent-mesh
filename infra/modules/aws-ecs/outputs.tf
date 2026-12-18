@@ -20,7 +20,7 @@ output "task_definition_arn" {
 
 output "service_arn" {
   description = "ARN of the ECS service"
-  value       = aws_ecs_service.main.arn
+  value       = aws_ecs_service.main.id
 }
 
 output "log_group_name" {

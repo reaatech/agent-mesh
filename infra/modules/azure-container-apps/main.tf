@@ -7,10 +7,10 @@ resource "azurerm_resource_group" "main" {
   location = var.location
 }
 
-resource "azurerm_container_apps_environment" "main" {
-  name                = "${var.service_name}-env"
-  location            = var.location
-  resource_group_name = var.create_resource_group ? azurerm_resource_group.main[0].name : var.resource_group_name
+resource "azurerm_container_app_environment" "main" {
+  name                       = "${var.service_name}-env"
+  location                   = var.location
+  resource_group_name        = var.create_resource_group ? azurerm_resource_group.main[0].name : var.resource_group_name
   log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
 
   tags = var.tags
@@ -37,9 +37,8 @@ resource "azurerm_container_registry" "main" {
 
 resource "azurerm_container_app" "main" {
   name                         = var.service_name
-  location                     = var.location
   resource_group_name          = var.create_resource_group ? azurerm_resource_group.main[0].name : var.resource_group_name
-  container_app_environment_id = azurerm_container_apps_environment.main.id
+  container_app_environment_id = azurerm_container_app_environment.main.id
   revision_mode                = "Single"
 
   tags = var.tags
@@ -63,10 +62,10 @@ resource "azurerm_container_app" "main" {
       }
 
       dynamic "env" {
-        for_each = var.secret_env_vars
+        for_each = toset(nonsensitive(keys(var.secret_env_vars)))
         content {
-          name        = env.value.name
-          secret_name = env.value.secret_name
+          name        = var.secret_env_vars[env.value].name
+          secret_name = var.secret_env_vars[env.value].secret_name
         }
       }
     }
@@ -86,12 +85,20 @@ resource "azurerm_container_app" "main" {
 }
 
 resource "azurerm_key_vault" "main" {
-  name                = replace("kv${var.service_name}${random_id.kv_suffix.hex}", "/[^a-zA-Z0-9]/", "")
-  location            = var.location
-  resource_group_name = var.create_resource_group ? azurerm_resource_group.main[0].name : var.resource_group_name
-  tenant_id           = var.tenant_id
-  sku_name            = "standard"
-  purge_protection_enabled = false
+  name                       = replace("kv${var.service_name}${random_id.kv_suffix.hex}", "/[^a-zA-Z0-9]/", "")
+  location                   = var.location
+  resource_group_name        = var.create_resource_group ? azurerm_resource_group.main[0].name : var.resource_group_name
+  tenant_id                  = var.tenant_id
+  sku_name                   = "standard"
+  soft_delete_retention_days = 90
+  purge_protection_enabled   = true
+  rbac_authorization_enabled = true
+
+  network_acls {
+    default_action = "Deny"
+    bypass         = "AzureServices"
+    ip_rules       = var.key_vault_allowed_ip_rules
+  }
 
   tags = var.tags
 }
@@ -101,10 +108,10 @@ resource "random_id" "kv_suffix" {
 }
 
 resource "azurerm_key_vault_secret" "env_secrets" {
-  for_each = var.secret_env_vars
+  for_each = toset(nonsensitive(keys(var.secret_env_vars)))
 
-  name         = each.value.secret_name
-  value        = each.value.value
+  name         = var.secret_env_vars[each.key].secret_name
+  value        = var.secret_env_vars[each.key].value
   key_vault_id = azurerm_key_vault.main.id
 
   tags = var.tags
@@ -123,8 +130,7 @@ resource "azurerm_monitor_diagnostic_setting" "main" {
     category = "containerappsystem"
   }
 
-  metric {
+  enabled_metric {
     category = "AllMetrics"
-    enabled  = true
   }
 }

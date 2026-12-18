@@ -1,18 +1,19 @@
-import { Firestore } from '@google-cloud/firestore';
+import type { Firestore } from '@google-cloud/firestore';
 import { env } from '@reaatech/agent-mesh';
 
-let _firestore: Firestore | null = null;
+let firestore: Firestore | null = null;
 
-export function getFirestore(): Firestore {
-  if (!_firestore) {
-    _firestore = new Firestore({
+export async function getFirestore(): Promise<Firestore> {
+  if (!firestore) {
+    const { Firestore: FirestoreClient } = await import('@google-cloud/firestore');
+    firestore = new FirestoreClient({
       projectId: env.GOOGLE_CLOUD_PROJECT,
       databaseId: env.FIRESTORE_DATABASE,
     });
   }
-  return _firestore;
+  return firestore;
 }
 
 export function resetFirestore(): void {
-  _firestore = null;
+  firestore = null;
 }

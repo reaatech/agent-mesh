@@ -1,12 +1,22 @@
 import crypto from 'node:crypto';
 import { env } from '@reaatech/agent-mesh';
 import { logAuthRequest } from '@reaatech/agent-mesh-observability';
+import { DEFAULT_SESSION_OWNER, type SessionOwner } from '@reaatech/agent-mesh-session';
 import type { NextFunction, Request, Response } from 'express';
 
-const uuidv4 = crypto.randomUUID;
+export type AuthContext = SessionOwner;
+
+export interface AuthenticatedRequest extends Request {
+  authContext?: AuthContext;
+}
+
+interface ApiKeyIdentity extends AuthContext {
+  apiKey: string;
+}
 
 interface CachedKeyValidation {
-  valid: boolean;
+  context: AuthContext | null;
+  configurationFingerprint: string;
   timestamp: number;
 }
 
@@ -31,7 +41,7 @@ function evictStaleKeyCacheEntries(): void {
   }
 }
 
-async function loadExpectedApiKey(): Promise<string> {
+async function loadExpectedApiKey(): Promise<string | null> {
   if (cachedExpectedApiKey && Date.now() - cachedExpectedApiKey.timestamp < CACHE_TTL_MS) {
     return cachedExpectedApiKey.value;
   }
@@ -50,44 +60,130 @@ async function loadExpectedApiKey(): Promise<string> {
     }
   }
 
-  cachedExpectedApiKey = { value: env.API_KEY, timestamp: Date.now() };
-  return env.API_KEY;
+  if (env.API_KEY) {
+    cachedExpectedApiKey = { value: env.API_KEY, timestamp: Date.now() };
+  }
+  return env.API_KEY ?? null;
 }
 
-async function isValidApiKey(key: string): Promise<boolean> {
+function parseIdentities(defaultApiKey: string | null): ApiKeyIdentity[] {
+  const identities: ApiKeyIdentity[] = defaultApiKey
+    ? [{ apiKey: defaultApiKey, ...DEFAULT_SESSION_OWNER }]
+    : [];
+  const configured = process.env.API_KEY_IDENTITIES_JSON;
+  if (configured === undefined) {
+    if (identities.length === 0) {
+      throw new Error('No API key identities configured');
+    }
+    return identities;
+  }
+
+  let value: unknown;
+  try {
+    value = JSON.parse(configured);
+  } catch {
+    throw new Error('API_KEY_IDENTITIES_JSON must be valid JSON');
+  }
+  if (!Array.isArray(value)) {
+    throw new Error('API_KEY_IDENTITIES_JSON must be an array');
+  }
+
+  const fingerprints = new Set(defaultApiKey ? [keyFingerprint(defaultApiKey)] : []);
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error('Invalid API key identity');
+    }
+    const candidate = entry as Record<string, unknown>;
+    if (
+      typeof candidate.apiKey !== 'string' ||
+      !candidate.apiKey.trim() ||
+      typeof candidate.principalId !== 'string' ||
+      !candidate.principalId.trim() ||
+      typeof candidate.tenantId !== 'string' ||
+      !candidate.tenantId.trim()
+    ) {
+      throw new Error('Invalid API key identity');
+    }
+
+    const identity = {
+      apiKey: candidate.apiKey.trim(),
+      principalId: candidate.principalId.trim(),
+      tenantId: candidate.tenantId.trim(),
+    };
+    const fingerprint = keyFingerprint(identity.apiKey);
+    if (fingerprints.has(fingerprint)) {
+      throw new Error('Duplicate API key identity');
+    }
+    fingerprints.add(fingerprint);
+    identities.push(identity);
+  }
+  if (identities.length === 0) {
+    throw new Error('No API key identities configured');
+  }
+  return identities;
+}
+
+function keyFingerprint(key: string): string {
+  return crypto.createHash('sha256').update(key).digest('base64url');
+}
+
+function keyDigest(key: string): Buffer {
+  return crypto.createHash('sha256').update(key).digest();
+}
+
+function keysEqual(left: string, right: string): boolean {
+  return crypto.timingSafeEqual(keyDigest(left), keyDigest(right));
+}
+
+async function validateApiKey(key: string): Promise<AuthContext | null> {
   const trimmedKey = key.trim();
   if (!trimmedKey) {
-    return false;
+    return null;
   }
 
   evictStaleKeyCacheEntries();
-
-  const cached = keyCache.get(trimmedKey);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    return cached.valid;
+  const identities = parseIdentities(await loadExpectedApiKey());
+  const configurationFingerprint = keyFingerprint(JSON.stringify(identities));
+  const fingerprint = keyFingerprint(trimmedKey);
+  const cached = keyCache.get(fingerprint);
+  if (
+    cached &&
+    cached.configurationFingerprint === configurationFingerprint &&
+    Date.now() - cached.timestamp < CACHE_TTL_MS
+  ) {
+    return cached.context;
   }
 
-  const expectedKey = await loadExpectedApiKey();
-  const valid = trimmedKey === expectedKey;
-  keyCache.set(trimmedKey, { valid, timestamp: Date.now() });
-  return valid;
+  let context: AuthContext | null = null;
+  for (const identity of identities) {
+    if (keysEqual(trimmedKey, identity.apiKey)) {
+      context = { principalId: identity.principalId, tenantId: identity.tenantId };
+    }
+  }
+  keyCache.set(fingerprint, { context, configurationFingerprint, timestamp: Date.now() });
+  return context;
 }
 
+export function getAuthContext(req: Request): AuthContext | null {
+  const context = (req as AuthenticatedRequest).authContext;
+  if (!context?.principalId || !context.tenantId) {
+    return null;
+  }
+  return { principalId: context.principalId, tenantId: context.tenantId };
+}
+
+/**
+ * Authenticates `x-api-key`. API_KEY remains the default owner. The optional
+ * API_KEY_IDENTITIES_JSON value is an array of
+ * `{ "apiKey": "...", "principalId": "...", "tenantId": "..." }` objects.
+ */
 export async function authMiddleware(
   req: Request,
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  const requestId = uuidv4();
+  const requestId = crypto.randomUUID();
   const apiKey = String(req.headers['x-api-key'] ?? '');
-
-  if (env.NODE_ENV === 'development' && env.API_KEY === 'dev-key' && apiKey === 'dev-key') {
-    logAuthRequest(requestId, 'success', { devMode: true });
-    (req as Request & { apiKey: string; requestId: string }).apiKey = apiKey;
-    (req as Request & { requestId: string }).requestId = requestId;
-    next();
-    return;
-  }
 
   if (!apiKey.trim()) {
     logAuthRequest(requestId, 'failure', { reason: 'missing_api_key' });
@@ -98,20 +194,11 @@ export async function authMiddleware(
     return;
   }
 
+  let context: AuthContext | null;
   try {
-    if (!(await isValidApiKey(apiKey))) {
-      logAuthRequest(requestId, 'failure', { reason: 'invalid_api_key' });
-      res.status(401).json({
-        error: 'Authentication failed',
-        message: 'Invalid API key',
-      });
-      return;
-    }
-  } catch (err) {
-    logAuthRequest(requestId, 'failure', {
-      reason: 'validation_error',
-      err: err instanceof Error ? err.message : 'unknown',
-    });
+    context = await validateApiKey(apiKey);
+  } catch {
+    logAuthRequest(requestId, 'failure', { reason: 'validation_error' });
     res.status(503).json({
       error: 'Authentication unavailable',
       message: 'Unable to validate API key at this time',
@@ -119,8 +206,20 @@ export async function authMiddleware(
     return;
   }
 
-  logAuthRequest(requestId, 'success');
-  (req as Request & { apiKey: string; requestId: string }).apiKey = apiKey;
+  if (!context) {
+    logAuthRequest(requestId, 'failure', { reason: 'invalid_api_key' });
+    res.status(401).json({
+      error: 'Authentication failed',
+      message: 'Invalid API key',
+    });
+    return;
+  }
+
+  logAuthRequest(requestId, 'success', {
+    principalId: context.principalId,
+    tenantId: context.tenantId,
+  });
+  (req as AuthenticatedRequest).authContext = context;
   (req as Request & { requestId: string }).requestId = requestId;
   next();
 }

@@ -19,16 +19,14 @@ import {
   createSession,
   getActiveSession,
   getFirestore,
+  getSessionById,
   updateWorkflowState,
 } from '@reaatech/agent-mesh-session';
 import type { Request, Response } from 'express';
+import { type AuthContext, type AuthenticatedRequest, getAuthContext } from './auth.middleware.js';
 import { resolveSlackProfile } from './slackProfile.resolver.js';
 
 const uuidv4 = crypto.randomUUID;
-
-interface AuthenticatedRequest extends Request {
-  apiKey?: string;
-}
 
 export function healthCheck(_req: Request, res: Response): void {
   res.json({
@@ -47,7 +45,7 @@ export async function deepHealthCheck(_req: Request, res: Response): Promise<voi
   };
 
   try {
-    const firestore = getFirestore();
+    const firestore = await getFirestore();
     await firestore.collection(HEALTH_CHECK_COLLECTION).limit(1).get();
     checks.firestore = { status: 'pass', message: 'Firestore reachable' };
   } catch (error) {
@@ -122,7 +120,10 @@ function buildTurnEntry(role: 'user' | 'agent', content: string, intentSummary?:
   };
 }
 
-async function orchestrateRequest(parsedRequest: ReturnType<typeof IncomingRequestSchema.parse>) {
+async function orchestrateRequest(
+  parsedRequest: ReturnType<typeof IncomingRequestSchema.parse>,
+  authContext: AuthContext,
+) {
   if (!registryState.isLoaded || !registryState.registry) {
     return {
       status: 503,
@@ -136,20 +137,35 @@ async function orchestrateRequest(parsedRequest: ReturnType<typeof IncomingReque
   const requestId = uuidv4();
   const startTime = Date.now();
   const identity = await resolveIdentity(parsedRequest);
-  const activeSession =
-    env.ENABLE_SESSION_BYPASS && identity.userId !== 'anonymous'
-      ? await getActiveSession(identity.userId)
-      : null;
+  let activeSession = null;
 
-  let sessionId = parsedRequest.session_id ?? activeSession?.session_id ?? uuidv4();
-
-  if (
-    parsedRequest.session_id &&
-    activeSession &&
-    activeSession.session_id !== parsedRequest.session_id
-  ) {
-    sessionId = activeSession.session_id;
+  if (parsedRequest.session_id) {
+    activeSession = await getSessionById(parsedRequest.session_id, authContext);
+    if (!activeSession) {
+      return {
+        status: 404,
+        body: {
+          error: 'Session not found',
+          session_id: parsedRequest.session_id,
+          status: 'not_found',
+        },
+      };
+    }
+    if (activeSession.status !== 'active') {
+      return {
+        status: 409,
+        body: {
+          error: 'Session is not active',
+          session_id: parsedRequest.session_id,
+          status: activeSession.status,
+        },
+      };
+    }
+  } else if (env.ENABLE_SESSION_BYPASS && identity.userId !== 'anonymous') {
+    activeSession = await getActiveSession(identity.userId, authContext);
   }
+
+  const sessionId = activeSession?.session_id ?? uuidv4();
   const classification = activeSession
     ? buildBypassClassification(
         activeSession.active_agent,
@@ -204,6 +220,8 @@ async function orchestrateRequest(parsedRequest: ReturnType<typeof IncomingReque
           userId: identity.userId,
           employeeId: identity.employeeId,
           activeAgent: targetAgent.agent_id,
+          owner: authContext,
+          metadata: parsedRequest.metadata,
         })
       : null);
 
@@ -211,6 +229,7 @@ async function orchestrateRequest(parsedRequest: ReturnType<typeof IncomingReque
     await appendTurn(
       persistedSession.session_id,
       buildTurnEntry('user', parsedRequest.input, classification.intent_summary),
+      authContext,
     );
   }
 
@@ -224,17 +243,24 @@ async function orchestrateRequest(parsedRequest: ReturnType<typeof IncomingReque
     detectedLanguage: classification.detected_language,
     turnHistory: activeSession?.turn_history ?? [],
     workflowState: activeSession?.workflow_state ?? {},
+    metadata: parsedRequest.metadata ?? activeSession?.metadata,
+    tenantId: authContext.tenantId,
   });
 
   if (persistedSession) {
-    await appendTurn(persistedSession.session_id, buildTurnEntry('agent', agentResponse.content));
+    await appendTurn(
+      persistedSession.session_id,
+      buildTurnEntry('agent', agentResponse.content),
+      authContext,
+    );
     await updateWorkflowState(
       persistedSession.session_id,
       agentResponse.workflow_state ?? activeSession?.workflow_state ?? {},
+      authContext,
     );
 
     if (agentResponse.workflow_complete) {
-      await closeSession(persistedSession.session_id, 'completed');
+      await closeSession(persistedSession.session_id, 'completed', authContext);
     }
   }
 
@@ -269,6 +295,12 @@ async function orchestrateRequest(parsedRequest: ReturnType<typeof IncomingReque
 }
 
 export async function handleRequest(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const authContext = getAuthContext(req);
+  if (!authContext) {
+    res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+
   try {
     const validationResult = IncomingRequestSchema.safeParse(req.body);
     if (!validationResult.success) {
@@ -279,7 +311,7 @@ export async function handleRequest(req: AuthenticatedRequest, res: Response): P
       return;
     }
 
-    const result = await orchestrateRequest(validationResult.data);
+    const result = await orchestrateRequest(validationResult.data, authContext);
     res.status(result.status).json(result.body);
   } catch (error) {
     res.status(500).json({
@@ -291,7 +323,11 @@ export async function handleRequest(req: AuthenticatedRequest, res: Response): P
 
 export async function handleInternalRequest(
   payload: unknown,
+  authContext: AuthContext,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!authContext?.principalId || !authContext.tenantId) {
+    return { status: 401, body: { error: 'Authentication required' } };
+  }
   const parsed = IncomingRequestSchema.parse(payload);
-  return orchestrateRequest(parsed);
+  return orchestrateRequest(parsed, authContext);
 }

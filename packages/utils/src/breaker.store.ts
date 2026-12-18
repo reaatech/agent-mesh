@@ -29,7 +29,10 @@ function mapBreakerData(data: Record<string, unknown>): CircuitBreakerState {
 export class FirestoreBreakerStore implements BreakerStore {
   async load(agentId: string): Promise<CircuitBreakerState | null> {
     try {
-      const doc = await getFirestore().collection(CIRCUIT_BREAKERS_COLLECTION).doc(agentId).get();
+      const doc = await (await getFirestore())
+        .collection(CIRCUIT_BREAKERS_COLLECTION)
+        .doc(agentId)
+        .get();
       const data = doc.exists ? doc.data() : null;
       return data ? mapBreakerData(data) : null;
     } catch {
@@ -38,7 +41,7 @@ export class FirestoreBreakerStore implements BreakerStore {
   }
 
   async loadAll(): Promise<Map<string, CircuitBreakerState>> {
-    const snapshot = await getFirestore().collection(CIRCUIT_BREAKERS_COLLECTION).get();
+    const snapshot = await (await getFirestore()).collection(CIRCUIT_BREAKERS_COLLECTION).get();
     const states = new Map<string, CircuitBreakerState>();
     for (const doc of snapshot.docs) {
       const data = doc.data();
@@ -52,7 +55,9 @@ export class FirestoreBreakerStore implements BreakerStore {
   }
 
   async persist(state: CircuitBreakerState, instanceId: string): Promise<void> {
-    const docRef = getFirestore().collection(CIRCUIT_BREAKERS_COLLECTION).doc(state.agent_id);
+    const docRef = (await getFirestore())
+      .collection(CIRCUIT_BREAKERS_COLLECTION)
+      .doc(state.agent_id);
 
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -77,7 +82,7 @@ export class FirestoreBreakerStore implements BreakerStore {
   }
 
   async acquireLeadership(instanceId: string, leaseMs: number): Promise<LeaderState> {
-    const firestore = getFirestore();
+    const firestore = await getFirestore();
     const now = Date.now();
     const leaseExpiresAt = now + leaseMs;
     const leaderRef = firestore.collection(LEADER_ELECTION_COLLECTION).doc(LEADER_DOC_ID);

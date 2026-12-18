@@ -26,12 +26,22 @@ export async function dispatchToAgent(
     turnHistory: TurnEntry[];
     workflowState: Record<string, unknown>;
     metadata?: Record<string, unknown>;
+    tenantId?: string;
   },
+  signal?: AbortSignal,
 ): Promise<AgentResponse> {
+  signal?.throwIfAborted();
   const start = Date.now();
+  const tenantId =
+    typeof input.tenantId === 'string' && input.tenantId.trim()
+      ? input.tenantId.trim()
+      : typeof input.metadata?.orgId === 'string' && input.metadata.orgId.trim()
+        ? input.metadata.orgId.trim()
+        : undefined;
+  const breakerId = tenantId ? `${tenantId}:${agent.agent_id}` : agent.agent_id;
 
   if (env.ENABLE_CIRCUIT_BREAKER) {
-    if (!circuitBreaker.canCall(agent.agent_id)) {
+    if (!circuitBreaker.canCall(breakerId)) {
       throw new Error(`Circuit breaker OPEN for agent ${agent.agent_id}`);
     }
   }
@@ -54,23 +64,32 @@ export async function dispatchToAgent(
     // Route by transport: in-process handler (no HTTP hop) vs pooled MCP client.
     const response =
       agent.type === 'inprocess'
-        ? await dispatchInProcess(agent, context)
-        : await mcpClientFactory.getClient(agent).sendMessage(context);
+        ? await dispatchInProcess(agent, context, signal)
+        : await mcpClientFactory.getClient(agent).sendMessage(context, signal);
     if (env.ENABLE_CIRCUIT_BREAKER) {
-      circuitBreaker.recordSuccess(agent.agent_id);
+      circuitBreaker.recordSuccess(breakerId);
     }
     recordAgentDispatchDuration(agent.agent_id, Date.now() - start);
 
     return response;
   } catch (error) {
-    if (env.ENABLE_CIRCUIT_BREAKER) {
-      circuitBreaker.recordFailure(agent.agent_id);
-    }
+    const cancelled =
+      signal?.aborted ||
+      (typeof error === 'object' &&
+        error !== null &&
+        'name' in error &&
+        error.name === 'AbortError');
 
-    recordAgentDispatchError(
-      agent.agent_id,
-      error instanceof Error ? error.name || 'dispatch_error' : 'dispatch_error',
-    );
+    if (!cancelled) {
+      if (env.ENABLE_CIRCUIT_BREAKER) {
+        circuitBreaker.recordFailure(breakerId);
+      }
+
+      recordAgentDispatchError(
+        agent.agent_id,
+        error instanceof Error ? error.name || 'dispatch_error' : 'dispatch_error',
+      );
+    }
 
     throw error;
   }

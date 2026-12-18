@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { env } from '@reaatech/agent-mesh';
 import type { NextFunction, Request, Response } from 'express';
 
@@ -14,14 +15,25 @@ function evictStaleBuckets(): void {
     return;
   }
   const now = Date.now();
-  const keysToDelete: string[] = [];
   for (const [key, bucket] of buckets) {
     if (now - bucket.lastRefill > 60 * 60 * 1000) {
-      keysToDelete.push(key);
+      buckets.delete(key);
     }
   }
-  for (const key of keysToDelete.slice(0, buckets.size - MAX_BUCKETS + 100)) {
-    buckets.delete(key);
+
+  while (buckets.size >= MAX_BUCKETS) {
+    let oldestKey: string | undefined;
+    let oldestRefill = Number.POSITIVE_INFINITY;
+    for (const [key, bucket] of buckets) {
+      if (bucket.lastRefill < oldestRefill) {
+        oldestKey = key;
+        oldestRefill = bucket.lastRefill;
+      }
+    }
+    if (oldestKey === undefined) {
+      return;
+    }
+    buckets.delete(oldestKey);
   }
 }
 
@@ -52,16 +64,27 @@ function getConfigForEndpoint(path: string): RateLimitConfig {
 }
 
 function getClientId(req: Request): string {
-  const apiKey = req.headers['x-api-key'] as string;
-  if (apiKey) {
-    return `key:${apiKey}`;
+  const authenticatedRequest = req as Request & {
+    apiKey?: unknown;
+    authContext?: { principalId?: unknown };
+    principalId?: unknown;
+  };
+  const principalId =
+    authenticatedRequest.authContext?.principalId ?? authenticatedRequest.principalId;
+  if (typeof principalId === 'string' && principalId.trim()) {
+    return `principal:${principalId.trim()}`;
   }
 
-  const forwarded = req.headers['x-forwarded-for'] as string;
-  if (forwarded) {
-    const firstIp = forwarded.split(',')[0];
-    const ip = firstIp ? firstIp.trim() : forwarded.trim();
-    return `ip:${ip}`;
+  const headerApiKey = req.headers['x-api-key'];
+  const apiKey =
+    typeof authenticatedRequest.apiKey === 'string'
+      ? authenticatedRequest.apiKey
+      : typeof headerApiKey === 'string'
+        ? headerApiKey
+        : undefined;
+  if (apiKey?.trim()) {
+    const digest = createHash('sha256').update(apiKey.trim()).digest('hex');
+    return `key:${digest}`;
   }
 
   return `ip:${req.ip}`;
@@ -86,7 +109,9 @@ function tryConsumeToken(
   const now = Date.now();
   let bucket = buckets.get(clientId);
 
-  evictStaleBuckets();
+  if (!bucket) {
+    evictStaleBuckets();
+  }
 
   if (!bucket) {
     bucket = {
