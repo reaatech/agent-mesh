@@ -22,8 +22,9 @@ pnpm add @reaatech/agent-mesh-router
 
 ## Feature Overview
 
-- **MCP StreamableHTTP transport** — communicates with agents using the standard MCP protocol over HTTP
+- **MCP StreamableHTTP transport** — communicates with agents using the standard MCP protocol over HTTP with redirects rejected
 - **Connection pooling** — up to 5 pooled connections per agent with timeout-based eviction
+- **DNS-pinned connectors** — validates every DNS answer per new connection and connects only to one selected public address while preserving URL authority and TLS SNI
 - **Request timeouts** — configurable timeout per dispatch with `Promise.race`
 - **Automatic retries** — configurable retry attempts (default 3) for transient failures
 - **Circuit breaker integration** — gates dispatch on per-agent circuit state before sending
@@ -124,15 +125,16 @@ mcpClientFactory.removeClient("serval");
 
 | Method | Description |
 |--------|-------------|
-| `sendMessage(context)` | Sends a `ContextPacket` via MCP and returns a validated `AgentResponse` |
+| `sendMessage(context, signal?)` | Sends a `ContextPacket` via MCP with optional cancellation and returns a validated `AgentResponse` |
 | `close()` | Closes all pooled connections for this agent |
 | `isConnected()` | Returns `true` if at least one pooled connection is active |
 
 **Connection pooling behavior:**
 - Up to 5 connections per agent
 - Expired connections (>5s idle) are evicted
-- Automatic retry with `MCP_MAX_RETRIES` attempts
-- 50ms backoff when pool is saturated
+- Automatic retry with `MCP_MAX_RETRIES` attempts and fresh DNS validation for each replacement connection
+- Bounded, abortable waits when the pool is saturated
+- Dispatcher cleanup on eviction, retry, connection failure, and shutdown
 
 ## Context Packet Shape
 

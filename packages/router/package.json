@@ -28,14 +28,15 @@
     "typecheck": "tsc --noEmit"
   },
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=22.19.0"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@reaatech/agent-mesh": "workspace:*",
     "@reaatech/agent-mesh-observability": "workspace:*",
     "@reaatech/agent-mesh-registry": "workspace:*",
-    "@reaatech/agent-mesh-utils": "workspace:*"
+    "@reaatech/agent-mesh-utils": "workspace:*",
+    "undici": "8.14.1"
   },
   "repository": {
     "type": "git",

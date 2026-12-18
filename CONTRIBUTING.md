@@ -13,7 +13,7 @@ Thank you for your interest in contributing to agent-mesh! This document provide
 
 ### Prerequisites
 
-- Node.js 22.18+ (CI covers Node 22, 24, and 26)
+- Node.js 22.19+ (CI covers Node 22, 24, and 26)
 - pnpm 12.29+
 - Docker (for local testing with emulators)
 

@@ -16,7 +16,7 @@ Maintainers will coordinate a fix, release, and advisory before public disclosur
 - Browser Origins are denied unless explicitly configured.
 - Every MCP method and orchestration request requires authentication. API-key identities map to nonsecret principals and tenant scopes; credentials are never logged or used as storage keys.
 - Sessions are scoped to their authenticated principal and tenant. Supplied session IDs require an ownership check, and closed sessions retain a bounded expiration.
-- Remote agent endpoints require HTTP(S) URL validation, DNS/IP safety checks, bounded connection waits, timeouts, and cancellable dispatch.
+- Remote agent endpoints require HTTP(S) URL validation, validation of every DNS answer, and a connector pinned to one validated public address for each pooled connection. Original URL authority and TLS SNI are preserved, redirects are rejected, and dispatch retains bounded waits, timeouts, retries, and cancellation.
 - Circuit breakers are scoped by tenant and agent instead of sharing one tenant's failures globally.
 - In-process consumers do not need standalone server or classifier credentials, and importing library packages does not terminate the host process.
 

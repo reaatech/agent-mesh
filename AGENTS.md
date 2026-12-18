@@ -153,9 +153,10 @@ examples:
 
 3. **Unique agent IDs** — duplicate IDs cause reload abort.
 
-4. **Valid endpoint URLs** — unsafe literals and hostnames are rejected during schema validation;
-   remote dispatch additionally resolves DNS and rejects loopback, private, link-local, multicast,
-   and unspecified IPv4/IPv6 addresses before connecting.
+4. **Valid endpoint URLs** — unsafe literals and hostnames are rejected during schema validation.
+   Each new pooled remote connection validates every DNS answer and uses a connector pinned to one
+   validated public address; loopback, private, link-local, multicast, and unspecified IPv4/IPv6
+   addresses are rejected. Original URL authority and TLS SNI are preserved, and redirects are rejected.
 
 5. **File size limits** — YAML files exceeding 1MB are skipped.
 
@@ -510,8 +511,10 @@ authenticated tenant boundary.
 ### SSRF Protection
 
 Agent endpoint URLs are validated before dispatch using literal/hostname checks and DNS resolution.
-Loopback, private, link-local, multicast, and unspecified addresses are rejected to prevent malicious
-registrations from accessing internal services. In-process agents do not perform network dispatch.
+Every DNS answer must be public. Each new pooled connection selects one validated address and its
+connector returns only that address to the socket layer while preserving the original URL Host
+authority and TLS SNI. Fresh connections repeat validation, redirects are rejected, and dispatcher
+cleanup follows the pooled connection lifecycle. In-process agents do not perform network dispatch.
 
 ---
 

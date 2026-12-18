@@ -14,23 +14,15 @@ RUN pnpm install --frozen-lockfile
 RUN pnpm build
 RUN pnpm --filter @reaatech/agent-mesh-orchestrator --prod deploy --frozen-lockfile /prod/agent-mesh
 
-FROM node:26-alpine AS production
-
-RUN apk upgrade --no-cache && \
-    apk add --no-cache dumb-init && \
-    rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx && \
-    addgroup -g 10001 -S nodejs && \
-    adduser -S -G nodejs -u 10001 nodejs
+FROM gcr.io/distroless/nodejs26-debian13:nonroot AS production
 
 WORKDIR /app
-COPY --from=builder --chown=nodejs:nodejs /prod/agent-mesh ./
-COPY --from=builder --chown=nodejs:nodejs /app/agents ./agents
+COPY --from=builder --chown=nonroot:nonroot /prod/agent-mesh ./
+COPY --from=builder --chown=nonroot:nonroot /app/agents ./agents
 
-USER nodejs
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health || exit 1
+  CMD ["/nodejs/bin/node", "-e", "fetch('http://localhost:8080/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
 
-ENTRYPOINT ["dumb-init", "--"]
-CMD ["node", "dist/index.js"]
+CMD ["dist/index.js"]

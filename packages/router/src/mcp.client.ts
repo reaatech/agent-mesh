@@ -1,15 +1,18 @@
+import { isIP } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { FetchLike, Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import {
   type AgentResponse,
   AgentResponseSchema,
-  assertSafeEndpoint,
   type ContextPacket,
   env,
   MCP,
+  resolveSafeEndpoint,
+  type SafeEndpointResolution,
 } from '@reaatech/agent-mesh';
 import type { AgentConfig } from '@reaatech/agent-mesh-registry';
+import { Agent, fetch } from 'undici';
 
 type McpToolResult = {
   content?: unknown;
@@ -20,12 +23,43 @@ type McpToolResult = {
 interface PooledConnection {
   client: Client;
   transport: StreamableHTTPClientTransport;
+  dispatcher: Agent;
   inUse: boolean;
   lastUsed: number;
 }
 
 const MAX_POOL_SIZE = 5;
 const CONNECTION_TIMEOUT_MS = 5000;
+
+function createPinnedDispatcher(endpoint: SafeEndpointResolution): Agent {
+  return new Agent({
+    connect: {
+      ...(endpoint.url.protocol === 'https:' && isIP(endpoint.hostname) === 0
+        ? { servername: endpoint.hostname }
+        : {}),
+      lookup: (requestedHostname, options, callback) => {
+        if (requestedHostname !== endpoint.hostname) {
+          callback(new Error('Unexpected MCP connection hostname'), '', 0);
+          return;
+        }
+        if (options.all) {
+          callback(null, [{ address: endpoint.address, family: endpoint.family }]);
+        } else {
+          callback(null, endpoint.address, endpoint.family);
+        }
+      },
+    },
+  });
+}
+
+function createPinnedFetch(dispatcher: Agent): FetchLike {
+  return (url, init) =>
+    fetch(url, {
+      ...init,
+      dispatcher,
+      redirect: 'error',
+    });
+}
 
 function isCancellation(error: unknown, signal?: AbortSignal): boolean {
   return (
@@ -60,9 +94,9 @@ export class McpClient {
     try {
       await conn.client.close();
     } catch {
-      try {
-        await conn.transport.close();
-      } catch {}
+      await conn.transport.close().catch(() => undefined);
+    } finally {
+      await conn.dispatcher.destroy().catch(() => undefined);
     }
   }
 
@@ -130,10 +164,13 @@ export class McpClient {
     this.pendingConnections += 1;
     let client: Client | undefined;
     let transport: StreamableHTTPClientTransport | undefined;
+    let dispatcher: Agent | undefined;
     try {
-      await assertSafeEndpoint(this.agent.endpoint);
+      const endpoint = await resolveSafeEndpoint(this.agent.endpoint);
       signal?.throwIfAborted();
-      transport = new StreamableHTTPClientTransport(new URL(this.agent.endpoint), {
+      dispatcher = createPinnedDispatcher(endpoint);
+      transport = new StreamableHTTPClientTransport(endpoint.url, {
+        fetch: createPinnedFetch(dispatcher),
         requestInit: { redirect: 'error' },
       });
       client = new Client({
@@ -153,6 +190,7 @@ export class McpClient {
       const pooledConn = {
         client,
         transport,
+        dispatcher,
         inUse: true,
         lastUsed: Date.now(),
       };
@@ -160,10 +198,14 @@ export class McpClient {
       this.poolInitialized = true;
       return pooledConn;
     } catch (error) {
-      if (client) {
-        await client.close().catch(() => undefined);
-      } else if (transport) {
-        await transport.close().catch(() => undefined);
+      try {
+        if (client) {
+          await client.close().catch(() => undefined);
+        } else if (transport) {
+          await transport.close().catch(() => undefined);
+        }
+      } finally {
+        await dispatcher?.destroy().catch(() => undefined);
       }
       throw error;
     } finally {

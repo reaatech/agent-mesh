@@ -66,6 +66,8 @@ const agentResponse = AgentResponseSchema.parse({
 | Export | Description |
 |--------|-------------|
 | `AgentConfigSchema` / `AgentConfig` | YAML agent registration schema: `agent_id`, `display_name`, `description`, `endpoint`, `confidence_threshold`, `examples`, etc. |
+| `resolveSafeEndpoint` / `SafeEndpointResolution` | Validates an endpoint and every DNS answer, returning the original URL and one validated address for a pinned connector |
+| `assertSafeEndpoint` | Compatibility API that validates an endpoint without returning its selected address |
 
 ### Routing Types
 

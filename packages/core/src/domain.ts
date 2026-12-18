@@ -114,15 +114,23 @@ function isSsrfSafeUrl(value: string): boolean {
   }
 }
 
-export async function assertSafeEndpoint(endpoint: string | URL): Promise<void> {
+export type SafeEndpointResolution = {
+  url: URL;
+  hostname: string;
+  address: string;
+  family: 4 | 6;
+};
+
+export async function resolveSafeEndpoint(endpoint: string | URL): Promise<SafeEndpointResolution> {
   const parsed = endpoint instanceof URL ? new URL(endpoint.href) : new URL(endpoint);
   if (!isSsrfSafeUrl(parsed.href)) {
     throw new Error(`Endpoint URL is not allowed: unsafe protocol, hostname, or IP address`);
   }
 
   const hostname = endpointHostname(parsed);
-  if (isIP(hostname)) {
-    return;
+  const literalFamily = isIP(hostname);
+  if (literalFamily === 4 || literalFamily === 6) {
+    return { url: parsed, hostname, address: hostname, family: literalFamily };
   }
 
   let addresses: LookupAddress[];
@@ -134,7 +142,7 @@ export async function assertSafeEndpoint(endpoint: string | URL): Promise<void> 
     });
   }
 
-  if (!Array.isArray(addresses) || addresses.length === 0) {
+  if (!Array.isArray(addresses)) {
     throw new Error(`Endpoint URL is not allowed: DNS returned no addresses for ${hostname}`);
   }
 
@@ -145,6 +153,21 @@ export async function assertSafeEndpoint(endpoint: string | URL): Promise<void> 
       );
     }
   }
+
+  const selected = addresses[0];
+  if (!selected) {
+    throw new Error(`Endpoint URL is not allowed: DNS returned no addresses for ${hostname}`);
+  }
+  const family = isIP(selected.address);
+  if (family !== 4 && family !== 6) {
+    throw new Error(`Endpoint URL is not allowed: DNS returned an invalid address for ${hostname}`);
+  }
+
+  return { url: parsed, hostname, address: selected.address, family };
+}
+
+export async function assertSafeEndpoint(endpoint: string | URL): Promise<void> {
+  await resolveSafeEndpoint(endpoint);
 }
 
 export const IncomingRequestSchema = z.object({

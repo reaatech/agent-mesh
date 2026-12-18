@@ -15,6 +15,6 @@
 
 Require authentication and principal/tenant ownership for MCP and session operations, scope circuit breakers by tenant and agent, and retain bounded expiry for closed sessions.
 
-Add secure Host/Origin/listener defaults, safe TLS redirects, nonsecret rate-limit identities, cancellable dispatch, bounded connection waits, and DNS-aware endpoint validation. Make library imports side-effect-free and validate standalone credentials at startup.
+Add secure Host/Origin/listener defaults, safe TLS redirects, nonsecret rate-limit identities, cancellable dispatch, bounded connection waits, and per-connection DNS validation with connectors pinned to validated public addresses. Make library imports side-effect-free and validate standalone credentials at startup.
 
 Modernize dependencies and supported Node versions, isolate optional backends, and add CI security and release verification. Follow the documented staged migration for existing session stores.

@@ -11,7 +11,7 @@ This monorepo provides the full orchestrator stack for building multi-agent AI s
 ## Features
 
 - **Confidence-gated routing** — a 5-rule decision tree (route / clarify / fallback) with per-agent confidence thresholds. **Pluggable classifier** (`ClassifierProvider`): Gemini Flash by default, or inject any model — including a host-resolved one.
-- **Agent dispatch** — StreamableHTTP MCP transport (bounded connection pooling, retries, DNS/IP validation, Zod-validated responses, and `AbortSignal` cancellation) **or an in-process transport** (`type: 'inprocess'`) for agents co-located with the orchestrator, with a `metadata` passthrough and first-class tenant scope.
+- **Agent dispatch** — StreamableHTTP MCP transport (bounded connection pooling, retries, per-connection DNS/IP validation and pinned connectors, Zod-validated responses, and `AbortSignal` cancellation) **or an in-process transport** (`type: 'inprocess'`) for agents co-located with the orchestrator, with a `metadata` passthrough and first-class tenant scope.
 - **Tenant-scoped circuit breakers** — Three-state (CLOSED/OPEN/HALF_OPEN) with exponential backoff and cross-instance leader election, isolated by tenant and agent. **Pluggable persistence** (`BreakerStore`): Firestore by default, or Postgres/Redis.
 - **Session management** — principal/tenant-scoped multi-turn sessions with sliding TTL, bounded retention after closure, turn history, workflow-state passthrough, and classification bypass. **Pluggable persistence** (`SessionStore`): Firestore by default, or Postgres/Redis/in-memory.
 - **Hot-reload agent registry** — YAML-based agent configuration with `${ENV_VAR}` expansion, SIGHUP reload, literal and DNS/IP SSRF validation, and cross-agent invariant enforcement
