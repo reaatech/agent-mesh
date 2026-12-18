@@ -19,6 +19,9 @@ jobs:
       contents: write
       pull-requests: write
       id-token: write
+    outputs:
+      published: ${{ steps.changesets.outputs.published }}
+      publishedPackages: ${{ steps.changesets.outputs['published-packages'] }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,3 +50,16 @@ jobs:
           pr-title: "chore(release): version packages"
         env:
           PNPM_CONFIG_PROVENANCE: 'true'
+
+  mirror-github-packages:
+    name: Mirror release to GitHub Packages
+    if: needs.release.outputs.published == 'true'
+    needs: release
+    uses: ./.github/workflows/github-packages.yml
+    with:
+      packages: ${{ needs.release.outputs.publishedPackages }}
+      dry_run: false
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
