@@ -46,7 +46,7 @@ class FakeRedis {
     return expiry === undefined ? -1 : Math.max(0, expiry - Date.now());
   }
   async scan(_cursor: string, _m: string, match: string): Promise<[string, string[]]> {
-    const prefix = match.replace('*', '');
+    const prefix = match.replace(/\*/g, '');
     return ['0', [...this.store.keys()].filter((k) => k.startsWith(prefix))];
   }
 }
@@ -69,6 +69,18 @@ function makeSession(
     ...overrides,
   };
 }
+
+describe('FakeRedis', () => {
+  it('removes every wildcard from scan match prefixes', async () => {
+    const redis = new FakeRedis();
+    await redis.set('am:breaker:first', '{}');
+    await redis.set('other:breaker:first', '{}');
+
+    const [, keys] = await redis.scan('0', 'MATCH', 'am:*breaker:*');
+
+    expect(keys).toEqual(['am:breaker:first']);
+  });
+});
 
 describe('RedisSessionStore', () => {
   it('round-trips a session lifecycle', async () => {
