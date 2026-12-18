@@ -1,0 +1,62 @@
+name: GitHub Packages
+
+on:
+  workflow_call:
+    inputs:
+      packages:
+        description: 'JSON array of {name, version}; empty means all current public packages'
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: 'Verify and pack without publishing'
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: 'JSON array of {name, version}; empty means all current public packages'
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: 'Verify and pack without publishing'
+        required: true
+        type: boolean
+        default: true
+
+concurrency:
+  group: github-packages-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '26'
+
+jobs:
+  mirror:
+    name: Mirror public packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Mirror to GitHub Packages
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/github-packages.npmrc
+          MIRROR_PACKAGES: ${{ inputs.packages }}
+          MIRROR_DRY_RUN: ${{ inputs.dry_run }}
+        run: node scripts/mirror-github-packages.js

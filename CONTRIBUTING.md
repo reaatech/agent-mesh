@@ -154,6 +154,10 @@ npm trust github @reaatech/agent-mesh \
 
 Repeat the command with every `@reaatech/agent-mesh-*` package name. Provenance links each published package version to this repository and workflow. Security advisories and npm publication remain separate maintainer decisions.
 
+After Changesets successfully publishes new versions to npm, the **Release** workflow calls the reusable **GitHub Packages** workflow with Changesets' published-package list. The mirror job has only `contents: read` and `packages: write`; npm publication remains in the OIDC-enabled release job. The mirror uses `pnpm publish` so workspace dependency ranges are converted to their released versions, and authenticates to `npm.pkg.github.com` with an isolated `NPM_CONFIG_USERCONFIG` containing only the workflow `GITHUB_TOKEN`. It does not use `NPM_TOKEN`, change npm authentication, or publish to npm.
+
+To backfill or recover a partial mirror, run **GitHub Packages** from the Actions tab. Leave `packages` empty to select every current public package under `packages/`; private packages and examples are excluded. Keep `dry_run` enabled to verify tags, test, build, and pack without publishing, or disable it to publish. An optional JSON array such as `[{"name":"@reaatech/agent-mesh","version":"2.0.0"}]` limits the run. Every selected version must match its remote `<package>@<version>` release tag. The workflow checks out each tag in a temporary worktree, runs frozen installs plus the full test and build suites for each unique release commit, skips versions already in GitHub Packages, and verifies every selected version after publication. Re-run the same workflow after a partial failure; already mirrored versions are skipped.
+
 ## License
 
 By contributing, you agree that your contributions will be licensed under the MIT License.

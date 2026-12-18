@@ -45,6 +45,10 @@ agent-mesh is organized as a pnpm monorepo with 12 packages published under the
 
 **Toolchain:** pnpm workspaces + Turbo + Changesets + tsup + Biome + Vitest.
 
+### Package Releases
+
+The manual **Release** workflow publishes public packages to npm through Changesets and GitHub OIDC, then mirrors only the newly published versions to GitHub Packages. The separate reusable **GitHub Packages** workflow also supports idempotent manual backfills: with an empty package list it selects all current public `packages/*` manifests, verifies their remote release tags and versions, tests and builds the tagged commits, skips existing mirror versions, and publishes with isolated `GITHUB_TOKEN` authentication. Private and example packages are excluded. See `CONTRIBUTING.md` for dry-run and targeted backfill instructions.
+
 ---
 
 ## Architecture Overview
