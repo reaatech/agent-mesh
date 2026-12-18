@@ -32,7 +32,7 @@
     "@reaatech/agent-mesh-observability": "workspace:*",
     "@reaatech/agent-mesh-registry": "workspace:*",
     "@reaatech/agent-mesh-utils": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "node-fetch": "^3.3.2"
   },
   "repository": {
